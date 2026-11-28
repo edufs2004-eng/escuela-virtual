@@ -12,7 +12,10 @@ export type VideoSitio = {
 export const LOGO_VARIANTE: 'v1' | 'v2' = 'v1'
 
 /** Video que reemplaza la frase del inicio. null = se muestra solo la frase. */
-export const VIDEO_INICIO: VideoSitio | null = null
+export const VIDEO_INICIO: VideoSitio | null = {
+  src: '/videos/video_presentacion_compatible.mp4',
+  poster: null,
+}
 
 /** Video de la directora (recuadro derecho de "Plan académico"). null = recuadro "Próximamente". */
 export const VIDEO_DIRECTORA: VideoSitio | null = null

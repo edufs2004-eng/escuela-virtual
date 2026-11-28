@@ -13,24 +13,33 @@ const claseFrase = 'text-4xl font-extrabold leading-tight tracking-tight sm:text
 const claseBotonControl = 'absolute rounded-full bg-black/60 p-2 text-white transition-colors hover:bg-black/80'
 
 // Frase principal del inicio. Si hay video configurado:
-// 1. Al cargar, el video aparece "desde atrás" en el lugar de la frase y se reproduce (en silencio, como exigen los navegadores).
+// 1. Tras una breve pausa, el video reemplaza la frase y se reproduce en silencio.
 // 2. Al terminar, el video queda pequeño debajo de la frase y la frase vuelve al centro.
 // 3. Al pulsar el video pequeño, se vuelve a reproducir en grande, con sonido.
 export default function HeroFraseVideo({ frase, video }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [modo, setModo] = useState<'grande' | 'mini'>('mini')
+  const [modo, setModo] = useState<'espera' | 'grande' | 'mini'>('espera')
   const [silenciado, setSilenciado] = useState(true)
   const src = video?.src ?? null
 
   useEffect(() => {
-    const elemento = videoRef.current
-    if (!src || !elemento) return
-    // Si el sistema del visitante pide reducir el movimiento, no se reproduce solo.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    elemento.muted = true
-    setSilenciado(true)
-    setModo('grande')
-    elemento.play().catch(() => setModo('mini'))
+    if (!src) return
+    const temporizador = window.setTimeout(() => {
+      // Si el sistema del visitante pide reducir el movimiento, no se reproduce solo.
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setModo('mini')
+        return
+      }
+
+      const elemento = videoRef.current
+      if (!elemento) return
+      elemento.muted = true
+      setSilenciado(true)
+      setModo('grande')
+      elemento.play().catch(() => setModo('mini'))
+    }, 2500)
+
+    return () => window.clearTimeout(temporizador)
   }, [src])
 
   if (!video) {
@@ -76,8 +85,12 @@ export default function HeroFraseVideo({ frase, video }: Props) {
       </h1>
 
       <div
-        className={`relative w-full transition-all duration-700 ease-out ${
-          grande ? 'max-w-3xl' : 'mt-6 max-w-44 sm:max-w-52'
+        className={`relative w-full overflow-hidden transition-all duration-700 ease-out ${
+          modo === 'espera'
+            ? 'max-h-0 max-w-[22.5rem] opacity-0'
+            : grande
+              ? 'max-h-[40rem] max-w-[22.5rem] opacity-100'
+              : 'mt-6 max-w-24 opacity-100 sm:max-w-28'
         }`}
       >
         <video
@@ -88,7 +101,7 @@ export default function HeroFraseVideo({ frase, video }: Props) {
           preload="metadata"
           onEnded={() => setModo('mini')}
           aria-label="Video de presentación del Colegio Virtual Esencia"
-          className={`aspect-video w-full rounded-2xl bg-[#1A2C42] object-cover shadow-2xl ring-2 ring-white/60 ${
+          className={`aspect-[9/16] w-full rounded-2xl bg-[#1A2C42] object-contain shadow-2xl ring-2 ring-white/60 ${
             grande ? 'animate-video-entrada' : ''
           }`}
         />
