@@ -2,17 +2,24 @@
 
 import { useState, useEffect } from 'react'
 import { getSupabaseClient } from '@/lib/supabase'
-import { BookOpen, Clock, Users, Plus, Trash2, ShieldAlert, LogOut } from 'lucide-react'
+import { BookOpen, Clock, Users, Plus, Trash2, ShieldAlert, LogOut, Pencil, Save, X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 
 interface BloqueRamo {
   id: string
   nivel: string
   asignatura: string
+  horario_id: string
   horario: string
   profesor: string | null
   capacidad_maxima: number
   inscritos_count: number
+}
+
+interface EdicionBloque {
+  horario_id: string
+  profesor: string
+  capacidad_maxima: string
 }
 
 interface Horario {
@@ -74,6 +81,23 @@ function getInsertErrorFeedback(error: unknown): OperationFeedback {
   return { type: 'error', title, message: explanation, code, details, hint }
 }
 
+function esEtiquetaHorarioValida(etiqueta: string) {
+  const match = etiqueta.match(
+    /^(Lunes|Martes|Miércoles|Jueves|Viernes|Sábado|Domingo)\s+(\d{2}):(\d{2})\s-\s(\d{2}):(\d{2})$/,
+  )
+  if (!match) return false
+
+  const [inicioHora, inicioMinuto, finHora, finMinuto] = match.slice(2).map(Number)
+  if (
+    inicioHora > 23
+    || finHora > 23
+    || inicioMinuto > 59
+    || finMinuto > 59
+  ) return false
+
+  return inicioHora * 60 + inicioMinuto < finHora * 60 + finMinuto
+}
+
 export default function AdminRamosPage() {
   const [bloques, setBloques] = useState<BloqueRamo[]>([])
   const [horarios, setHorarios] = useState<Horario[]>([])
@@ -87,6 +111,11 @@ export default function AdminRamosPage() {
   const [horarioFeedback, setHorarioFeedback] = useState<OperationFeedback | null>(null)
   const [savingBlock, setSavingBlock] = useState(false)
   const [blockFeedback, setBlockFeedback] = useState<OperationFeedback | null>(null)
+  const [editingHorarioId, setEditingHorarioId] = useState<string | null>(null)
+  const [editingHorarioEtiqueta, setEditingHorarioEtiqueta] = useState('')
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null)
+  const [editingBlock, setEditingBlock] = useState<EdicionBloque | null>(null)
+  const [savingBlockEdit, setSavingBlockEdit] = useState(false)
   const [authChecking, setAuthChecking] = useState(true)
   const [isAdmin, setIsAdmin] = useState(false)
   const router = useRouter()
@@ -353,15 +382,226 @@ export default function AdminRamosPage() {
     }
   }
 
+  const handleGuardarHorario = async (id: string) => {
+    const etiqueta = editingHorarioEtiqueta.trim()
+    if (!esEtiquetaHorarioValida(etiqueta)) {
+      setHorarioFeedback({
+        type: 'error',
+        title: 'El horario no es válido',
+        message: 'Usa el formato «Día HH:MM - HH:MM» y una hora de término posterior.',
+      })
+      return
+    }
+
+    if (horarios.some((horario) => (
+      horario.id !== id
+      && horario.etiqueta.localeCompare(etiqueta, undefined, { sensitivity: 'base' }) === 0
+    ))) {
+      setHorarioFeedback({
+        type: 'error',
+        title: 'El horario ya existe',
+        message: 'El catálogo ya contiene ese día y rango de horas.',
+      })
+      return
+    }
+
+    setSavingHorario(true)
+    setHorarioFeedback(null)
+    try {
+      const { error } = await getSupabaseClient()
+        .from('horarios')
+        .update({ etiqueta })
+        .eq('id', id)
+
+      if (error) {
+        setHorarioFeedback({
+          type: 'error',
+          title: 'No se pudo actualizar el horario',
+          message: getErrorField(error, 'message') ?? 'Supabase rechazó la actualización.',
+          code: getErrorField(error, 'code'),
+          details: getErrorField(error, 'details'),
+          hint: getErrorField(error, 'hint'),
+        })
+        return
+      }
+
+      setEditingHorarioId(null)
+      setHorarioFeedback({
+        type: 'success',
+        title: 'Horario actualizado',
+        message: 'Los bloques vinculados mostrarán el horario actualizado.',
+      })
+      await Promise.all([fetchHorarios(), fetchBloques()])
+    } catch (error) {
+      setHorarioFeedback({
+        type: 'error',
+        title: 'No se pudo actualizar el horario',
+        message: error instanceof Error ? error.message : 'Ocurrió un error inesperado.',
+      })
+    } finally {
+      setSavingHorario(false)
+    }
+  }
+
+  const handleEliminarHorario = async (horario: Horario) => {
+    if (bloques.some((bloque) => bloque.horario_id === horario.id)) {
+      setHorarioFeedback({
+        type: 'error',
+        title: 'No se puede eliminar el horario',
+        message: 'Primero reasigna o elimina los bloques que usan este horario.',
+      })
+      return
+    }
+    if (!confirm(`¿Eliminar el horario «${horario.etiqueta}» del catálogo?`)) return
+
+    setSavingHorario(true)
+    setHorarioFeedback(null)
+    try {
+      const { error } = await getSupabaseClient()
+        .from('horarios')
+        .delete()
+        .eq('id', horario.id)
+
+      if (error) {
+        setHorarioFeedback({
+          type: 'error',
+          title: 'No se pudo eliminar el horario',
+          message: getErrorField(error, 'message') ?? 'El horario puede estar referenciado por otros registros.',
+          code: getErrorField(error, 'code'),
+          details: getErrorField(error, 'details'),
+          hint: getErrorField(error, 'hint'),
+        })
+        return
+      }
+
+      setHorarioFeedback({
+        type: 'success',
+        title: 'Horario eliminado',
+        message: 'El catálogo se actualizó correctamente.',
+      })
+      await fetchHorarios()
+    } catch (error) {
+      setHorarioFeedback({
+        type: 'error',
+        title: 'No se pudo eliminar el horario',
+        message: error instanceof Error ? error.message : 'Ocurrió un error inesperado.',
+      })
+    } finally {
+      setSavingHorario(false)
+    }
+  }
+
+  const iniciarEdicionBloque = (bloque: BloqueRamo) => {
+    setEditingBlockId(bloque.id)
+    setEditingBlock({
+      horario_id: bloque.horario_id,
+      profesor: bloque.profesor ?? '',
+      capacidad_maxima: String(bloque.capacidad_maxima),
+    })
+    setBlockFeedback(null)
+  }
+
+  const handleGuardarEdicionBloque = async (bloque: BloqueRamo) => {
+    if (!editingBlock) return
+    const selectedHorario = horarios.find((option) => option.id === editingBlock.horario_id)
+    const capacidad = Number(editingBlock.capacidad_maxima)
+
+    if (!selectedHorario) {
+      setBlockFeedback({
+        type: 'error',
+        title: 'Selecciona un horario disponible',
+        message: 'El horario debe elegirse desde el catálogo configurado.',
+      })
+      return
+    }
+    if (!Number.isInteger(capacidad) || capacidad < 1 || capacidad < bloque.inscritos_count) {
+      setBlockFeedback({
+        type: 'error',
+        title: 'La capacidad no es válida',
+        message: `Debe ser un número entero igual o superior a los ${bloque.inscritos_count} inscritos actuales.`,
+      })
+      return
+    }
+    if (
+      editingBlock.horario_id !== bloque.horario_id
+      && !confirm('Cambiar el horario afecta a todas las reservas y matrículas vinculadas a este bloque. ¿Continuar?')
+    ) return
+
+    setSavingBlockEdit(true)
+    setBlockFeedback(null)
+    try {
+      const { error } = await getSupabaseClient()
+        .from('bloques_ramos')
+        .update({
+          horario_id: selectedHorario.id,
+          profesor: editingBlock.profesor.trim() || null,
+          capacidad_maxima: capacidad,
+        })
+        .eq('id', bloque.id)
+
+      if (error) {
+        setBlockFeedback({
+          type: 'error',
+          title: 'No se pudo actualizar el bloque',
+          message: getErrorField(error, 'message') ?? 'Supabase rechazó la actualización.',
+          code: getErrorField(error, 'code'),
+          details: getErrorField(error, 'details'),
+          hint: getErrorField(error, 'hint'),
+        })
+        return
+      }
+
+      setEditingBlockId(null)
+      setEditingBlock(null)
+      setBlockFeedback({
+        type: 'success',
+        title: 'Bloque actualizado',
+        message: 'El horario, profesor y capacidad quedaron guardados.',
+      })
+      await fetchBloques()
+    } catch (error) {
+      setBlockFeedback({
+        type: 'error',
+        title: 'No se pudo actualizar el bloque',
+        message: error instanceof Error ? error.message : 'Ocurrió un error inesperado.',
+      })
+    } finally {
+      setSavingBlockEdit(false)
+    }
+  }
+
   const handleEliminarBloque = async (id: string) => {
     if (!confirm('¿Estás seguro de eliminar este bloque horario?')) return
 
-    const supabase = getSupabaseClient()
-    const { error } = await supabase.from('bloques_ramos').delete().eq('id', id)
-    if (error) {
-      alert('Error al eliminar el bloque.')
-    } else {
-      fetchBloques()
+    setBlockFeedback(null)
+    try {
+      const { error } = await getSupabaseClient()
+        .from('bloques_ramos')
+        .delete()
+        .eq('id', id)
+      if (error) {
+        setBlockFeedback({
+          type: 'error',
+          title: 'No se pudo eliminar el bloque',
+          message: getErrorField(error, 'message') ?? 'El bloque puede tener matrículas o reservas vinculadas.',
+          code: getErrorField(error, 'code'),
+          details: getErrorField(error, 'details'),
+          hint: getErrorField(error, 'hint'),
+        })
+        return
+      }
+      setBlockFeedback({
+        type: 'success',
+        title: 'Bloque eliminado',
+        message: 'El bloque se quitó de la oferta académica.',
+      })
+      await fetchBloques()
+    } catch (error) {
+      setBlockFeedback({
+        type: 'error',
+        title: 'No se pudo eliminar el bloque',
+        message: error instanceof Error ? error.message : 'Ocurrió un error inesperado.',
+      })
     }
   }
 
@@ -513,7 +753,72 @@ export default function AdminRamosPage() {
             <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {horarios.map((horario) => (
                 <li key={horario.id} className="rounded-xl border border-slate-200 bg-[#F8FBFD] p-4">
-                  <p className="text-sm font-bold text-[#1A2C42]">{horario.etiqueta}</p>
+                  {editingHorarioId === horario.id ? (
+                    <div className="space-y-3">
+                      <label className="block text-xs font-semibold">
+                        Horario (Día HH:MM - HH:MM)
+                        <input
+                          value={editingHorarioEtiqueta}
+                          onChange={(event) => setEditingHorarioEtiqueta(event.target.value)}
+                          disabled={savingHorario}
+                          className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2 text-sm font-normal"
+                          aria-label={`Editar ${horario.etiqueta}`}
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleGuardarHorario(horario.id)}
+                          disabled={savingHorario}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#5B9CD8] px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          Guardar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingHorarioId(null)}
+                          disabled={savingHorario}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm font-bold text-[#1A2C42]">{horario.etiqueta}</p>
+                      <div className="flex shrink-0 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingHorarioId(horario.id)
+                            setEditingHorarioEtiqueta(horario.etiqueta)
+                            setHorarioFeedback(null)
+                          }}
+                          disabled={savingHorario}
+                          title="Editar horario"
+                          aria-label={`Editar horario ${horario.etiqueta}`}
+                          className="rounded-lg p-2 text-[#4B8ECB] transition-colors hover:bg-[#5B9CD8]/10 disabled:opacity-50"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleEliminarHorario(horario)}
+                          disabled={savingHorario || bloques.some((bloque) => bloque.horario_id === horario.id)}
+                          title={bloques.some((bloque) => bloque.horario_id === horario.id)
+                            ? 'Reasigna o elimina primero los bloques que usan este horario'
+                            : 'Eliminar horario'}
+                          aria-label={`Eliminar horario ${horario.etiqueta}`}
+                          className="rounded-lg p-2 text-[#E96A6A] transition-colors hover:bg-[#E96A6A]/10 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -642,7 +947,89 @@ export default function AdminRamosPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[var(--brand-subtext)]">
-                  {bloques.map((b) => (
+                  {bloques.map((b) => editingBlockId === b.id && editingBlock ? (
+                    <tr key={b.id}>
+                      <td colSpan={6} className="p-5">
+                        <form
+                          onSubmit={(event) => {
+                            event.preventDefault()
+                            void handleGuardarEdicionBloque(b)
+                          }}
+                          className="grid gap-4 rounded-xl border border-[#5B9CD8]/30 bg-[#F8FBFD] p-4 sm:grid-cols-2 lg:grid-cols-4"
+                        >
+                          <label className="text-xs font-bold text-[#1A2C42]">
+                            Horario
+                            <select
+                              value={editingBlock.horario_id}
+                              onChange={(event) => setEditingBlock((current) => current
+                                ? { ...current, horario_id: event.target.value }
+                                : current)}
+                              disabled={savingBlockEdit}
+                              className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs font-normal"
+                            >
+                              {horarios.map((horario) => (
+                                <option key={horario.id} value={horario.id}>{horario.etiqueta}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="text-xs font-bold text-[#1A2C42]">
+                            Profesor
+                            <input
+                              type="text"
+                              value={editingBlock.profesor}
+                              onChange={(event) => setEditingBlock((current) => current
+                                ? { ...current, profesor: event.target.value }
+                                : current)}
+                              disabled={savingBlockEdit}
+                              className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs font-normal"
+                            />
+                          </label>
+                          <label className="text-xs font-bold text-[#1A2C42]">
+                            Capacidad máxima
+                            <input
+                              type="number"
+                              min={b.inscritos_count}
+                              step={1}
+                              value={editingBlock.capacidad_maxima}
+                              onChange={(event) => setEditingBlock((current) => current
+                                ? { ...current, capacidad_maxima: event.target.value }
+                                : current)}
+                              disabled={savingBlockEdit}
+                              className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs font-normal"
+                            />
+                            <span className="mt-1 block font-normal">
+                              Inscritos actuales: {b.inscritos_count}
+                            </span>
+                          </label>
+                          <div className="flex items-end gap-2">
+                            <button
+                              type="submit"
+                              disabled={savingBlockEdit}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#5B9CD8] px-3 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                            >
+                              <Save className="h-3.5 w-3.5" />
+                              {savingBlockEdit ? 'Guardando...' : 'Guardar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBlockId(null)
+                                setEditingBlock(null)
+                              }}
+                              disabled={savingBlockEdit}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-bold disabled:opacity-50"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Cancelar
+                            </button>
+                          </div>
+                          <p className="text-xs text-[var(--brand-subtext)] sm:col-span-2 lg:col-span-4">
+                            Cambiar el horario se refleja en las reservas y matrículas asociadas al bloque.
+                          </p>
+                        </form>
+                      </td>
+                    </tr>
+                  ) : (
                     <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="p-4 pl-6 font-bold text-[#1A2C42]">{b.nivel}</td>
                       <td className="p-4 font-semibold text-[#1A2C42]">{b.asignatura}</td>
@@ -650,20 +1037,31 @@ export default function AdminRamosPage() {
                       <td className="p-4">{b.profesor || 'Sin asignar'}</td>
                       <td className="p-4 text-center">
                         <span className={`px-2.5 py-1 rounded-full font-bold ${
-                          b.inscritos_count >= b.capacidad_maxima 
-                            ? 'bg-[#E96A6A]/10 text-[#E96A6A]' 
+                          b.inscritos_count >= b.capacidad_maxima
+                            ? 'bg-[#E96A6A]/10 text-[#E96A6A]'
                             : 'bg-[#71C997]/20 text-[#1A2C42]'
                         }`}>
                           {b.inscritos_count} / {b.capacidad_maxima}
                         </span>
                       </td>
                       <td className="p-4 pr-6 text-right">
-                        <button 
-                          onClick={() => handleEliminarBloque(b.id)}
-                          className="p-2 text-[#E96A6A] hover:bg-[#E96A6A]/10 rounded-lg transition-colors cursor-pointer"
-                          title="Eliminar bloque"
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicionBloque(b)}
+                          title="Editar horario, profesor y capacidad"
+                          aria-label={`Editar bloque ${b.asignatura}, ${b.nivel}`}
+                          className="mr-1 rounded-lg p-2 text-[#4B8ECB] transition-colors hover:bg-[#5B9CD8]/10"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleEliminarBloque(b.id)}
+                          className="rounded-lg p-2 text-[#E96A6A] transition-colors hover:bg-[#E96A6A]/10"
+                          title="Eliminar bloque"
+                          aria-label={`Eliminar bloque ${b.asignatura}, ${b.nivel}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </td>
                     </tr>
