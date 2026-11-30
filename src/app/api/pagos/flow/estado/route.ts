@@ -110,7 +110,13 @@ export async function GET(request: Request) {
         console.error('El pago no tiene un identificador de reserva válido.')
         return respuestaJson({ error: 'No se pudo procesar el acceso del estudiante.' }, 502)
       }
-      await procesarAccesoAlumno(payment.reserva_id)
+      try {
+        await procesarAccesoAlumno(payment.reserva_id)
+      } catch {
+        console.error('procesar_acceso_alumno_fallo', {
+          reservaId: payment.reserva_id,
+        })
+      }
     }
 
     return respuestaJson(estadoPago)

@@ -310,7 +310,7 @@ Pendiente opcional: tarea programada diaria (Vercel Cron) que llame `expirar_res
 | 4 | Ficha y documentos (4a/4b) | `src/app/matricula/MatriculaClient.tsx`; `src/app/api/matricula/reservas/[id]/route.ts`; `src/app/api/matricula/reservas/[id]/datos/route.ts`; `src/app/api/matricula/reservas/[id]/documentos/route.ts` | Sí | Build OK; integración Supabase pendiente |
 | 5a | Cliente Flow e inicio del pago | `src/lib/server/flow.ts`; `src/lib/server/flow.test.mjs`; `src/app/api/matricula/reservas/[id]/pago/route.ts`; `src/app/matricula/MatriculaClient.tsx` | Sí | Prueba de firma OK; `npm run build` OK con recomendación de seguridad de Next.js; sandbox pendiente |
 | 5b | Confirmación, retorno y resultado | `src/lib/server/pagos-flow.ts`; `src/app/api/pagos/flow/confirmacion/route.ts`; `src/app/api/pagos/flow/retorno/route.ts`; `src/app/api/pagos/flow/estado/route.ts`; `src/app/matricula/resultado/` | Sí | Build OK; integración sandbox pendiente |
-| 6 | Cuenta del alumno | Pendiente | No | No |
+| 6 | Cuenta del alumno | `src/lib/server/correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/cuenta/activar/` | Sí | Build OK; integración Resend/Supabase Auth pendiente |
 | 7 | Pruebas en sandbox | — | No | No |
 | 8 | Panel "Mis clases" | Pendiente | No | No |
 | 9 | Producción | Paneles | No | No |
