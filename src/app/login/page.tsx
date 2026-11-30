@@ -158,7 +158,9 @@ export default function LoginPage() {
 
       if (role === 'admin') {
         router.replace('/admin/ramos')
-      } else if (role === 'docente' || role === 'alumno') {
+      } else if (role === 'alumno') {
+        router.replace('/alumno')
+      } else if (role === 'docente') {
         setLoginError({
           title: 'El perfil existe, pero su portal aún no está disponible',
           message: `El rol "${role}" todavía no tiene una página implementada. Contacta al administrador del sistema.`,
