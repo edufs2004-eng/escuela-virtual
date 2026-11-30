@@ -100,6 +100,7 @@ interface ResumenMatricula {
   estado: string
   lista_para_pagar: boolean
   matricula_clp: number
+  consentimiento_guardado: boolean
   datos: unknown
   documentos: DocumentoSubido[]
   documentos_faltantes: Array<{ codigo: string; nombre: string }>
@@ -293,7 +294,7 @@ export default function MatriculaPage() {
   const [bloques, setBloques] = useState<DisponibilidadHorario[]>([])
   const [nivel, setNivel] = useState('')
   const [selecciones, setSelecciones] = useState<Record<string, string>>({})
-  const [etapa, setEtapa] = useState<'requisitos' | 'seleccion' | 'documentos' | 'pago'>('requisitos')
+  const [etapa, setEtapa] = useState<'requisitos' | 'seleccion' | 'documentos' | 'pago' | 'confirmada'>('requisitos')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -481,6 +482,7 @@ export default function MatriculaPage() {
           || typeof data.estado !== 'string'
           || typeof data.lista_para_pagar !== 'boolean'
           || typeof data.matricula_clp !== 'number'
+          || typeof data.consentimiento_guardado !== 'boolean'
           || !Array.isArray(data.documentos_faltantes)
         ) {
           if (active) setResumenError('El resumen de matrícula tiene un formato inválido.')
@@ -498,11 +500,15 @@ export default function MatriculaPage() {
             estado: data.estado,
             lista_para_pagar: data.lista_para_pagar,
             matricula_clp: data.matricula_clp,
+            consentimiento_guardado: data.consentimiento_guardado,
             datos: data.datos,
             documentos: parseDocumentos(data.documentos ?? []),
             documentos_faltantes: missingDocuments,
           })
-          setFicha(parseFicha(data.datos))
+          setFicha({
+            ...parseFicha(data.datos),
+            consentimiento: data.consentimiento_guardado,
+          })
           setFichaModificada(false)
           setNivel(data.nivel)
         }
@@ -565,6 +571,21 @@ export default function MatriculaPage() {
             const result: unknown = await response.json()
 
             if (response.ok && isRecord(result)) {
+              if (result.estado === 'confirmada') {
+                reservationToRecover.current = null
+                setReserva(null)
+                setEtapa('confirmada')
+                setNotice('¡Matrícula confirmada! Enviamos al correo del apoderado un enlace para crear la contraseña. El usuario para iniciar sesión será el correo del estudiante.')
+                try {
+                  localStorage.removeItem(FLOW_STORAGE_KEY)
+                  localStorage.removeItem(PENDING_STORAGE_KEY)
+                } catch (storageError) {
+                  console.error('No se pudo limpiar el estado local de matrícula:', storageError)
+                }
+                setRestauracionCompleta(true)
+                return
+              }
+
               const remaining = Number(result.segundos_restantes)
               if (
                 ['activa', 'pago_pendiente'].includes(String(result.estado))
@@ -715,25 +736,48 @@ export default function MatriculaPage() {
 
   const arancelAnual = aranceles.find((arancel) => arancel.nivel === (resumen?.nivel ?? nivel))?.arancel_clp
   const seleccionCompleta = subjects.every((subject) => Boolean(selecciones[subject]))
-  const fichaCompleta = [
-    ficha.estudiante_nombre,
-    ficha.estudiante_tipo_id,
-    ficha.estudiante_numero_id,
-    ficha.estudiante_fecha_nacimiento,
-    ficha.estudiante_nacionalidad,
-    ficha.estudiante_colegio_procedencia,
-    ficha.estudiante_email,
-    ficha.apoderado_nombre,
-    ficha.apoderado_tipo_id,
-    ficha.apoderado_numero_id,
-    ficha.apoderado_direccion,
-    ficha.apoderado_comuna,
-    ficha.apoderado_email,
-    ficha.apoderado_telefono,
-    ficha.emergencia_nombre,
-    ficha.emergencia_telefono,
-    ficha.forma_pago_arancel,
-  ].every((value) => value.trim().length > 0) && ficha.consentimiento
+  const fichaSoloLectura = resumenLoading || !resumen || resumen.estado !== 'activa'
+  const camposFichaObligatorios = [
+    { etiqueta: 'Nombre del estudiante', valor: ficha.estudiante_nombre },
+    { etiqueta: 'Tipo de documento del estudiante', valor: ficha.estudiante_tipo_id },
+    { etiqueta: 'Documento del estudiante', valor: ficha.estudiante_numero_id },
+    { etiqueta: 'Fecha de nacimiento', valor: ficha.estudiante_fecha_nacimiento },
+    { etiqueta: 'Nacionalidad', valor: ficha.estudiante_nacionalidad },
+    { etiqueta: 'Colegio de procedencia', valor: ficha.estudiante_colegio_procedencia },
+    { etiqueta: 'Correo del estudiante', valor: ficha.estudiante_email },
+    { etiqueta: 'Nombre del apoderado', valor: ficha.apoderado_nombre },
+    { etiqueta: 'Tipo de documento del apoderado', valor: ficha.apoderado_tipo_id },
+    { etiqueta: 'Documento del apoderado', valor: ficha.apoderado_numero_id },
+    { etiqueta: 'Dirección', valor: ficha.apoderado_direccion },
+    { etiqueta: 'Comuna', valor: ficha.apoderado_comuna },
+    { etiqueta: 'Correo del apoderado', valor: ficha.apoderado_email },
+    { etiqueta: 'Teléfono del apoderado', valor: ficha.apoderado_telefono },
+    { etiqueta: 'Nombre del contacto de emergencia', valor: ficha.emergencia_nombre },
+    { etiqueta: 'Teléfono del contacto de emergencia', valor: ficha.emergencia_telefono },
+    { etiqueta: 'Forma de pago del arancel anual', valor: ficha.forma_pago_arancel },
+  ]
+  const camposFichaPendientes = camposFichaObligatorios
+    .filter((campo) => campo.valor.trim().length === 0)
+    .map((campo) => campo.etiqueta)
+  const fichaCompleta = camposFichaPendientes.length === 0 && ficha.consentimiento
+  const motivosBloqueoPago: string[] = []
+  if (!reserva) motivosBloqueoPago.push('No hay una reserva vigente.')
+  else if (segundosRestantes <= 0) motivosBloqueoPago.push('La reserva venció; inicia una nueva reserva.')
+  if (camposFichaPendientes.length > 0) {
+    motivosBloqueoPago.push(`Completa estos campos: ${camposFichaPendientes.join(', ')}.`)
+  }
+  if (!ficha.consentimiento) motivosBloqueoPago.push('Marca la autorización de uso de datos.')
+  if (fichaModificada) motivosBloqueoPago.push('Guarda la ficha después de completar o cambiar los datos.')
+  if (resumenLoading) motivosBloqueoPago.push('Espera a que termine la validación de la ficha.')
+  else if (!resumen) motivosBloqueoPago.push('No se pudo verificar la ficha de matrícula.')
+  else if (resumen.estado !== 'activa') {
+    motivosBloqueoPago.push(`La reserva debe estar activa; su estado actual es «${resumen.estado}».`)
+  }
+  const puedeContinuarAPago = Boolean(reserva)
+    && segundosRestantes > 0
+    && fichaCompleta
+    && !fichaModificada
+    && !fichaSoloLectura
 
   const seleccionarNivel = (newLevel: string) => {
     if (reserva) return
@@ -887,8 +931,6 @@ export default function MatriculaPage() {
       setIniciandoPago(false)
     }
   }
-
-  const fichaSoloLectura = resumenLoading || !resumen || resumen.estado !== 'activa'
 
   const actualizarCampoFicha = (campo: Exclude<keyof FichaMatricula, 'consentimiento'>, valor: string) => {
     setFicha((actual) => ({ ...actual, [campo]: valor }))
@@ -1218,7 +1260,9 @@ export default function MatriculaPage() {
                 ? 'Selecciona los horarios de tu estudiante'
                 : etapa === 'documentos'
                   ? 'Ficha y documentos'
-                  : 'Confirmación y pago'}
+                  : etapa === 'confirmada'
+                    ? 'Matrícula confirmada'
+                    : 'Confirmación y pago'}
             </h1>
             <p className="mt-4 text-sm leading-6 text-[var(--brand-subtext)] sm:text-base">
               {etapa === 'requisitos'
@@ -1227,18 +1271,23 @@ export default function MatriculaPage() {
                 ? 'Elige un horario para cada asignatura obligatoria. Las secciones equivalentes del mismo ramo y horario se muestran agrupadas.'
                 : etapa === 'documentos'
                   ? 'Completa la ficha y adjunta documentos opcionales si los tienes disponibles.'
-                  : 'Revisa los horarios y valores antes de pagar la matrícula con tarjeta.'}
+                  : etapa === 'confirmada'
+                    ? 'El pago se confirmó correctamente.'
+                    : 'Revisa los horarios y valores antes de pagar la matrícula con tarjeta.'}
             </p>
             <div
               role="status"
               className="mt-6 rounded-2xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm font-medium text-[#1A2C42]"
             >
-              Los cupos consideran matrículas confirmadas y reservas temporales vigentes.
-              {reserva
-                ? ` Reserva creada y persistida. Tiempo restante: ${formatTime(segundosRestantes)}.`
-                : reservaVencida
-                  ? ' La reserva anterior venció; sus cupos ya no están apartados.'
-                  : ' La selección no aparta cupos hasta crear una reserva.'}
+              {etapa === 'confirmada'
+                ? notice
+                : <>Los cupos consideran matrículas confirmadas y reservas temporales vigentes.
+                    {reserva
+                      ? ` Reserva creada y persistida. Tiempo restante: ${formatTime(segundosRestantes)}.`
+                      : reservaVencida
+                        ? ' La reserva anterior venció; sus cupos ya no están apartados.'
+                        : ' La selección no aparta cupos hasta crear una reserva.'}
+                  </>}
             </div>
           </div>
 
@@ -1259,6 +1308,14 @@ export default function MatriculaPage() {
                 Reintentar
               </button>
             </div>
+          ) : etapa === 'confirmada' ? (
+            <section className="mx-auto mt-10 max-w-3xl rounded-2xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-6 text-center sm:p-8">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-[#3D7A56]" aria-hidden="true" />
+              <h2 className="mt-4 text-xl font-bold">¡Matrícula confirmada!</h2>
+              <p className="mt-3 text-sm leading-6 text-[var(--brand-subtext)]">
+                Enviamos al correo del apoderado un enlace para crear la contraseña. El usuario para iniciar sesión será el correo del estudiante.
+              </p>
+            </section>
           ) : etapa === 'requisitos' ? (
             <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="requisitos-title">
               <div className="space-y-6 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
@@ -1704,6 +1761,16 @@ export default function MatriculaPage() {
                       </p>
                     )}
 
+                    {!puedeContinuarAPago && (
+                      <div role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                        <p className="font-semibold">Para habilitar «Continuar a pago»:</p>
+                        <ul className="mt-2 list-disc space-y-1 pl-5">
+                          {motivosBloqueoPago.map((motivo) => <li key={motivo}>{motivo}</li>)}
+                        </ul>
+                        <p className="mt-2">Subir documentos no es un requisito para continuar.</p>
+                      </div>
+                    )}
+
                     <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
                       <button
                         type="submit"
@@ -1715,14 +1782,7 @@ export default function MatriculaPage() {
                       <button
                         type="button"
                         onClick={continuarAPago}
-                        disabled={
-                          !reserva
-                          || segundosRestantes <= 0
-                          || !fichaCompleta
-                          || fichaModificada
-                          || fichaSoloLectura
-                          || resumenLoading
-                        }
+                        disabled={!puedeContinuarAPago || resumenLoading}
                         className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Continuar a pago

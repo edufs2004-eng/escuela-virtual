@@ -92,7 +92,25 @@ export async function POST(request: Request, context: RouteContext) {
         return respuestaJson({ error: 'La reserva indicada no existe.' }, 404)
       }
 
-      return respuestaJson({ resumen })
+      const { data: consentimiento, error: consentimientoError } = await supabase
+        .from('datos_matricula')
+        .select('consentimiento_at')
+        .eq('reserva_id', id)
+        .maybeSingle()
+
+      if (consentimientoError) {
+        console.error('Falló la consulta del consentimiento de matrícula:', {
+          code: consentimientoError.code,
+        })
+        return respuestaJson({ error: 'No se pudo verificar la ficha de matrícula.' }, 502)
+      }
+
+      return respuestaJson({
+        resumen: {
+          ...resumen,
+          consentimiento_guardado: Boolean(consentimiento?.consentimiento_at),
+        },
+      })
     }
 
     if (
