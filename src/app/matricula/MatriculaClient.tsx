@@ -715,6 +715,25 @@ export default function MatriculaPage() {
 
   const arancelAnual = aranceles.find((arancel) => arancel.nivel === (resumen?.nivel ?? nivel))?.arancel_clp
   const seleccionCompleta = subjects.every((subject) => Boolean(selecciones[subject]))
+  const fichaCompleta = [
+    ficha.estudiante_nombre,
+    ficha.estudiante_tipo_id,
+    ficha.estudiante_numero_id,
+    ficha.estudiante_fecha_nacimiento,
+    ficha.estudiante_nacionalidad,
+    ficha.estudiante_colegio_procedencia,
+    ficha.estudiante_email,
+    ficha.apoderado_nombre,
+    ficha.apoderado_tipo_id,
+    ficha.apoderado_numero_id,
+    ficha.apoderado_direccion,
+    ficha.apoderado_comuna,
+    ficha.apoderado_email,
+    ficha.apoderado_telefono,
+    ficha.emergencia_nombre,
+    ficha.emergencia_telefono,
+    ficha.forma_pago_arancel,
+  ].every((value) => value.trim().length > 0) && ficha.consentimiento
 
   const seleccionarNivel = (newLevel: string) => {
     if (reserva) return
@@ -820,8 +839,9 @@ export default function MatriculaPage() {
     if (
       !reserva
       || segundosRestantes <= 0
-      || resumen?.lista_para_pagar !== true
+      || !fichaCompleta
       || fichaModificada
+      || fichaSoloLectura
     ) return
     setEtapa('pago')
   }
@@ -1206,7 +1226,7 @@ export default function MatriculaPage() {
                 : etapa === 'seleccion'
                 ? 'Elige un horario para cada asignatura obligatoria. Las secciones equivalentes del mismo ramo y horario se muestran agrupadas.'
                 : etapa === 'documentos'
-                  ? 'Completa la ficha y revisa los documentos requeridos para la matrícula.'
+                  ? 'Completa la ficha y adjunta documentos opcionales si los tienes disponibles.'
                   : 'Revisa los horarios y valores antes de pagar la matrícula con tarjeta.'}
             </p>
             <div
@@ -1243,7 +1263,10 @@ export default function MatriculaPage() {
             <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="requisitos-title">
               <div className="space-y-6 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
                 <div>
-                  <h2 id="requisitos-title" className="text-lg font-bold">Documentos que necesitarás</h2>
+                  <h2 id="requisitos-title" className="text-lg font-bold">Documentos opcionales</h2>
+                  <p className="mt-2 text-sm text-[var(--brand-subtext)]">
+                    Puedes adjuntarlos ahora si los tienes disponibles; no necesitas subirlos para pagar.
+                  </p>
                   {catalogosLoading ? (
                     <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando requisitos...</p>
                   ) : catalogosError ? (
@@ -1262,11 +1285,9 @@ export default function MatriculaPage() {
                       {tiposDocumento.map((documento) => (
                         <li key={documento.codigo} className="rounded-xl bg-white p-4 text-sm">
                           <span className="font-semibold">{documento.nombre}</span>
-                          {!documento.obligatorio && (
-                            <span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-[var(--brand-subtext)]">
-                              Opcional
-                            </span>
-                          )}
+                          <span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-[var(--brand-subtext)]">
+                            Opcional
+                          </span>
                           {documento.ayuda && (
                             <p className="mt-1 text-[var(--brand-subtext)]">{documento.ayuda}</p>
                           )}
@@ -1319,7 +1340,7 @@ export default function MatriculaPage() {
                 </div>
 
                 <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
-                  Al elegir los horarios, tus cupos quedan apartados por un tiempo limitado para completar la ficha, subir los documentos y pagar. Ten todo a mano.
+                  Al elegir los horarios, tus cupos quedan apartados por un tiempo limitado para completar la ficha y pagar. Los documentos se pueden adjuntar opcionalmente.
                 </p>
 
                 <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
@@ -1507,99 +1528,10 @@ export default function MatriculaPage() {
                       </div>
                     </fieldset>
 
-                    <fieldset disabled={fichaSoloLectura || guardandoFicha}>
-                      <legend className="text-lg font-bold">Arancel anual (se paga en enero)</legend>
-                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                        {[
-                          { value: 'contado', label: 'Al contado' },
-                          { value: 'cuotas', label: 'En cuotas con tarjeta de crédito' },
-                        ].map((option) => (
-                          <label key={option.value} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-                            <input
-                              type="radio"
-                              name="forma_pago_arancel"
-                              value={option.value}
-                              checked={ficha.forma_pago_arancel === option.value}
-                              onChange={(event) => actualizarCampoFicha('forma_pago_arancel', event.target.value)}
-                            />
-                            {option.label}
-                          </label>
-                        ))}
-                      </div>
-                      {errorFicha?.campo === 'forma_pago_arancel' && (
-                        <p className="mt-2 text-xs font-medium text-[#9F3030]">{errorFicha.mensaje}</p>
-                      )}
-                    </fieldset>
-
-                    <div>
-                      <label className="flex items-start gap-3 text-sm leading-6">
-                        <input
-                          type="checkbox"
-                          checked={ficha.consentimiento}
-                          onChange={(event) => {
-                            setFicha((actual) => ({ ...actual, consentimiento: event.target.checked }))
-                            setFichaModificada(true)
-                            setMensajeFicha(null)
-                            setErrorFicha(null)
-                          }}
-                          disabled={fichaSoloLectura || guardandoFicha}
-                          aria-invalid={errorFicha?.campo === 'consentimiento'}
-                          aria-describedby={errorFicha?.campo === 'consentimiento' ? 'consentimiento-error' : undefined}
-                          className="mt-1 h-4 w-4"
-                        />
-                        <span>
-                          Autorizo a Colegio Virtual Esencia a usar estos datos y documentos solo para gestionar la matrícula y la cuenta del estudiante.{' '}
-                          <Link href="/privacidad" className="font-semibold text-[#4B8ECB] underline">
-                            Aviso de privacidad
-                          </Link>
-                        </span>
-                      </label>
-                      {errorFicha?.campo === 'consentimiento' && (
-                        <p id="consentimiento-error" className="mt-2 text-xs font-medium text-[#9F3030]">
-                          {errorFicha.mensaje}
-                        </p>
-                      )}
-                    </div>
-
-                    {errorFicha && (
-                      <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
-                        {errorFicha.mensaje}
-                      </p>
-                    )}
-                    {mensajeFicha && (
-                      <p role="status" className="rounded-xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm font-semibold">
-                        {mensajeFicha}
-                      </p>
-                    )}
-
-                    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-                      <button
-                        type="submit"
-                        disabled={fichaSoloLectura || guardandoFicha || !fichaModificada}
-                        className="rounded-xl border border-[#5B9CD8] bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {guardandoFicha ? 'Guardando...' : 'Guardar ficha'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={continuarAPago}
-                        disabled={
-                          !reserva
-                          || segundosRestantes <= 0
-                          || resumen.lista_para_pagar !== true
-                          || fichaModificada
-                          || resumenLoading
-                        }
-                        className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Continuar a pago
-                      </button>
-                    </div>
-
                     <div className="rounded-xl border border-slate-200 bg-white p-5">
-                      <h3 className="font-bold">Parte 2: documentos requeridos</h3>
+                      <h3 className="font-bold">Parte 2: documentos opcionales</h3>
                       <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                        PDF, JPG o PNG, máximo 10 MB por archivo. Puedes subir una foto clara tomada con el celular.
+                        No es obligatorio subir archivos para pagar. Si deseas adjuntarlos, se aceptan PDF, JPG o PNG de máximo 10 MB.
                       </p>
                       <div className="mt-4 space-y-4">
                         {tiposDocumento.map((tipo) => {
@@ -1612,11 +1544,9 @@ export default function MatriculaPage() {
                                 <div>
                                   <h4 className="font-semibold">
                                     {tipo.nombre}
-                                    {!tipo.obligatorio && (
-                                      <span className="ml-2 rounded-full bg-slate-200 px-2 py-1 text-xs font-medium">
-                                        Opcional
-                                      </span>
-                                    )}
+                                    <span className="ml-2 rounded-full bg-slate-200 px-2 py-1 text-xs font-medium">
+                                      Opcional
+                                    </span>
                                   </h4>
                                   {tipo.ayuda && (
                                     <p className="mt-1 text-sm text-[var(--brand-subtext)]">{tipo.ayuda}</p>
@@ -1707,6 +1637,96 @@ export default function MatriculaPage() {
                           )
                         })}
                       </div>
+                    </div>
+
+                    <fieldset disabled={fichaSoloLectura || guardandoFicha}>
+                      <legend className="text-lg font-bold">Arancel anual (se paga en enero)</legend>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        {[
+                          { value: 'contado', label: 'Al contado' },
+                          { value: 'cuotas', label: 'En cuotas con tarjeta de crédito' },
+                        ].map((option) => (
+                          <label key={option.value} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                            <input
+                              type="radio"
+                              name="forma_pago_arancel"
+                              value={option.value}
+                              checked={ficha.forma_pago_arancel === option.value}
+                              onChange={(event) => actualizarCampoFicha('forma_pago_arancel', event.target.value)}
+                            />
+                            {option.label}
+                          </label>
+                        ))}
+                      </div>
+                      {errorFicha?.campo === 'forma_pago_arancel' && (
+                        <p className="mt-2 text-xs font-medium text-[#9F3030]">{errorFicha.mensaje}</p>
+                      )}
+                    </fieldset>
+
+                    <div>
+                      <label className="flex items-start gap-3 text-sm leading-6">
+                        <input
+                          type="checkbox"
+                          checked={ficha.consentimiento}
+                          onChange={(event) => {
+                            setFicha((actual) => ({ ...actual, consentimiento: event.target.checked }))
+                            setFichaModificada(true)
+                            setMensajeFicha(null)
+                            setErrorFicha(null)
+                          }}
+                          disabled={fichaSoloLectura || guardandoFicha}
+                          aria-invalid={errorFicha?.campo === 'consentimiento'}
+                          aria-describedby={errorFicha?.campo === 'consentimiento' ? 'consentimiento-error' : undefined}
+                          className="mt-1 h-4 w-4"
+                        />
+                        <span>
+                          Autorizo a Colegio Virtual Esencia a usar estos datos y documentos solo para gestionar la matrícula y la cuenta del estudiante.{' '}
+                          <Link href="/privacidad" className="font-semibold text-[#4B8ECB] underline">
+                            Aviso de privacidad
+                          </Link>
+                        </span>
+                      </label>
+                      {errorFicha?.campo === 'consentimiento' && (
+                        <p id="consentimiento-error" className="mt-2 text-xs font-medium text-[#9F3030]">
+                          {errorFicha.mensaje}
+                        </p>
+                      )}
+                    </div>
+
+                    {errorFicha && (
+                      <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
+                        {errorFicha.mensaje}
+                      </p>
+                    )}
+                    {mensajeFicha && (
+                      <p role="status" className="rounded-xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm font-semibold">
+                        {mensajeFicha}
+                      </p>
+                    )}
+
+                    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
+                      <button
+                        type="submit"
+                        disabled={fichaSoloLectura || guardandoFicha || !fichaModificada}
+                        className="rounded-xl border border-[#5B9CD8] bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {guardandoFicha ? 'Guardando...' : 'Guardar ficha'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={continuarAPago}
+                        disabled={
+                          !reserva
+                          || segundosRestantes <= 0
+                          || !fichaCompleta
+                          || fichaModificada
+                          || fichaSoloLectura
+                          || resumenLoading
+                        }
+                        className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Continuar a pago
+                      </button>
                     </div>
                   </form>
                 ) : null}

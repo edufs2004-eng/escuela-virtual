@@ -128,20 +128,6 @@ Hoy `profiles` no tiene RLS: cualquiera con la clave pública del sitio puede le
 
 En Vercel: *Settings → Environment Variables* (entorno Preview con sandbox) y luego **Redeploy**. En local: `.env.local` y reinicia `npm run dev`.
 
-**Portal aislado de prueba (`/matricula/pruebas`)**
-
-Este portal solo se habilita con `VERCEL_ENV=preview` y no consulta ni escribe en Supabase: usa horarios ficticios, crea una orden temporal en Flow Sandbox y verifica el estado directamente con Flow. No crea reserva, ficha, documentos ni fila de pago/matrícula. Para habilitarlo, configura solo en Vercel Preview:
-
-| Variable | Uso |
-|---|---|
-| `MATRICULA_PRUEBAS_ENABLED` | `true` para habilitar el portal |
-| `MATRICULA_PRUEBAS_EMAIL` | Correo de acceso de prueba |
-| `MATRICULA_PRUEBAS_PASSWORD` | Contraseña de acceso; nunca se incluye en el repositorio |
-| `MATRICULA_PRUEBAS_SESSION_SECRET` | Secreto aleatorio de al menos 32 bytes para firmar la cookie |
-| `MATRICULA_PRUEBAS_MONTO_CLP` | Monto entero positivo para el checkout; lo determina el servidor |
-
-Mantén activa la protección de los deploys Preview de Vercel. Este portal es solo para probar el checkout: no confirma matrículas ni guarda resultados.
-
 **3.3 Que Flow pueda llamar a tu servidor**
 Flow no puede llamar a `localhost`. Opciones:
 - **Recomendado:** probar en un deploy *Preview* de Vercel. Como Vercel protege los Preview por defecto, activa *Settings → Deployment Protection → Protection Bypass for Automation*; el código agrega `x-vercel-protection-bypass` a las URLs de Flow **solo en Preview** (Fase 5a). Haz las pruebas en un navegador donde hayas iniciado sesión en Vercel, para que la página de resultado también abra.
