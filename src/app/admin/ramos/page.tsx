@@ -106,6 +106,7 @@ function esEtiquetaHorarioValida(etiqueta: string) {
 
 export default function AdminRamosPage() {
   const [bloques, setBloques] = useState<BloqueRamo[]>([])
+  const [bloquesError, setBloquesError] = useState<string | null>(null)
   const [horarios, setHorarios] = useState<Horario[]>([])
   const [loading, setLoading] = useState(true)
   const [horariosLoading, setHorariosLoading] = useState(true)
@@ -134,22 +135,78 @@ export default function AdminRamosPage() {
 
   const fetchBloques = async () => {
     setLoading(true)
-    const supabase = getSupabaseClient()
-    const { data, error } = await supabase
-      .from('bloques_ramos')
-      .select('id, nivel, asignatura, horario_id, profesor, capacidad_maxima, inscritos_count, horarios(etiqueta)')
-      .order('nivel', { ascending: true })
-    if (error) {
-      console.error('Error al cargar bloques:', error)
-    } else {
-      setBloques((data ?? []).map((block) => ({
-        ...block,
-        horario: block.horarios?.[0]?.etiqueta ?? 'Horario no disponible',
-        capacidad_maxima: block.capacidad_maxima ?? 15,
-        inscritos_count: block.inscritos_count ?? 0,
-      })))
+    setBloquesError(null)
+
+    try {
+      const supabase = getSupabaseClient()
+      const [{ data, error }, { data: ocupacion, error: ocupacionError }] = await Promise.all([
+        supabase
+          .from('bloques_ramos')
+          .select('id, nivel, asignatura, horario_id, profesor, capacidad_maxima, inscritos_count')
+          .order('nivel', { ascending: true }),
+        supabase.rpc('admin_ocupacion_bloques'),
+      ])
+
+      if (error) {
+        console.error('Error al cargar bloques:', error)
+        setBloquesError('No se pudieron cargar los bloques. Intenta actualizar el panel.')
+        setBloques([])
+        return
+      }
+
+      if (ocupacionError) {
+        console.error('Error al cargar la ocupación de los bloques:', ocupacionError)
+        setBloquesError('No se pudo cargar la ocupación real de los bloques. Intenta actualizar el panel.')
+        setBloques([])
+        return
+      }
+
+      const ocupacionPorBloque = new Map<string, { horario: string; inscritos: number }>()
+      for (const row of ocupacion ?? []) {
+        if (
+          typeof row.bloque_id !== 'string'
+          || typeof row.horario !== 'string'
+          || typeof row.inscritos_previos !== 'number'
+          || typeof row.confirmados !== 'number'
+          || typeof row.en_curso !== 'number'
+        ) {
+          setBloquesError('No se pudo interpretar la ocupación recibida. Intenta actualizar el panel.')
+          setBloques([])
+          return
+        }
+
+        ocupacionPorBloque.set(row.bloque_id, {
+          horario: row.horario,
+          inscritos: row.inscritos_previos + row.confirmados + row.en_curso,
+        })
+      }
+
+      const bloquesCargados: BloqueRamo[] = []
+      for (const block of data ?? []) {
+        const datosOcupacion = ocupacionPorBloque.get(block.id)
+        if (!datosOcupacion) {
+          console.error('No se recibió ocupación para el bloque:', block.id)
+          setBloquesError('No se recibió la ocupación de todos los bloques. Intenta actualizar el panel.')
+          setBloques([])
+          return
+        }
+
+        bloquesCargados.push({
+          ...block,
+          horario: datosOcupacion.horario,
+          capacidad_maxima: block.capacidad_maxima ?? 15,
+          inscritos_count: datosOcupacion.inscritos,
+        })
+      }
+
+      setBloques(bloquesCargados)
+    } catch (error) {
+      console.error('Error inesperado al cargar bloques y ocupación:', error)
+      setBloquesError('No se pudieron cargar los bloques y su ocupación. Intenta actualizar el panel.')
+      setBloques([])
+    } finally {
+      setLoading(false)
     }
-    setLoading(false)
   }
 
   const fetchHorarios = async () => {
@@ -924,13 +981,25 @@ export default function AdminRamosPage() {
         <section className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-6 sm:p-8 border-b border-slate-200 flex justify-between items-center">
             <h3 className="text-lg font-bold text-[#1A2C42]">Bloques y Cupos Activos</h3>
-            <span className="bg-[#71C997]/20 text-[#1A2C42] text-xs font-bold px-3 py-1 rounded-full">
-              {bloques.length} Bloques Registrados
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="bg-[#71C997]/20 text-[#1A2C42] text-xs font-bold px-3 py-1 rounded-full">
+                {bloques.length} Bloques Registrados
+              </span>
+              <button
+                type="button"
+                onClick={() => void fetchBloques()}
+                disabled={loading}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-[#1A2C42] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Actualizar
+              </button>
+            </div>
           </div>
 
           {loading ? (
             <div className="p-12 text-center text-xs text-[var(--brand-subtext)]">Cargando oferta académica...</div>
+          ) : bloquesError ? (
+            <div role="alert" className="p-6 text-center text-xs text-[#9F3030]">{bloquesError}</div>
           ) : bloques.length === 0 ? (
             <div className="p-12 text-center text-xs text-[var(--brand-subtext)] flex flex-col items-center gap-2">
               <ShieldAlert className="w-8 h-8 text-[#F5D372]" />
@@ -945,7 +1014,7 @@ export default function AdminRamosPage() {
                     <th className="p-4">Asignatura</th>
                     <th className="p-4">Horario</th>
                     <th className="p-4">Profesor</th>
-                    <th className="p-4 text-center">Cupos (Inscritos / Máx)</th>
+                    <th className="p-4 text-center">Cupos (Ocupados / Máx)</th>
                     <th className="p-4 pr-6 text-right">Acciones</th>
                   </tr>
                 </thead>
@@ -1001,7 +1070,7 @@ export default function AdminRamosPage() {
                               className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs font-normal"
                             />
                             <span className="mt-1 block font-normal">
-                              Inscritos actuales: {b.inscritos_count}
+                              Cupos ocupados: {b.inscritos_count}
                             </span>
                           </label>
                           <div className="flex items-end gap-2">

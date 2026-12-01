@@ -316,7 +316,7 @@ export default function OcupacionBloques() {
         <div>
           <h2 className="text-lg font-bold text-[#1A2C42]">Ocupación real y links de Classroom</h2>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            La ocupación se calcula con las matrículas reales. &apos;Inscritos&apos; del formulario de arriba es solo un ajuste manual que también descuenta cupos.
+            La tabla superior muestra los cupos ocupados: registros previos, matrículas confirmadas y reservas en curso.
           </p>
         </div>
         <button
