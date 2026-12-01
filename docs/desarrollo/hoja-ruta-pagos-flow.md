@@ -220,8 +220,8 @@ Criterios: en el sandbox, un pago aprobado deja pagos_matricula.estado = 'pagado
 Cambio de modelo (1-dic): la contraseña se crea en la página de resultado, sin enlace de activación por correo.
 
 1. Tras el pago, crear la cuenta del alumno sin contraseña, completar su perfil y reclamar el envío de bienvenida al apoderado.
-2. Proteger el estado y la creación de contraseña con la cookie HttpOnly de la reserva. El endpoint de cuenta solo usa las RPC de `service_role`; validar contraseñas de 8 a 72 caracteres e impedir una segunda activación.
-3. En el resultado, esperar a que la cuenta esté lista, consultar su estado con la cookie y mostrar el formulario de contraseña. Al guardarla, iniciar sesión y redirigir a `/alumno`.
+2. Proteger el estado, los datos para devoluciones y la creación de contraseña con la cookie HttpOnly de la reserva. El endpoint de cuenta usa las RPC de `service_role`; nunca registra datos bancarios.
+3. En el resultado, después de confirmar el pago, pedir los datos bancarios para devoluciones si aún no están guardados. Solo después de guardarlos se muestra la contraseña del estudiante; al crearla, iniciar sesión y redirigir a `/alumno`.
 4. Resend envía la bienvenida al apoderado y, después de crear la contraseña, el aviso al estudiante. El correo al estudiante no debe retrasar la respuesta.
 5. Si se recarga tras activar, mostrar que la contraseña ya fue creada. Sin la cookie válida, no permitir activación y orientar a soporte.
 6. No crear usuarios desde el navegador ni con `signUp`. `/cuenta/activar` queda sin uso en este flujo. No tocar SQL, Flow, login ni admin.
@@ -239,8 +239,8 @@ Sugerencia: crea un nivel de prueba (por ejemplo "Prueba") con sus cinco bloques
 
 | # | Prueba | Qué debe pasar |
 |---|---|---|
-| 1 | Pago aprobado | Pago `pagado`, reserva `confirmada`, bienvenida al apoderado y formulario de contraseña en el resultado. |
-| 2 | Crear contraseña | Se crea la contraseña, se inicia sesión y se entra a `/alumno`; llega aviso al estudiante. |
+| 1 | Pago aprobado | Pago `pagado`, reserva `confirmada`, bienvenida al apoderado y paso de datos para devoluciones en el resultado. |
+| 2 | Guardar datos y crear contraseña | Se guarda la cuenta bancaria; luego se crea la contraseña, se inicia sesión y se entra a `/alumno`; llega aviso al estudiante. |
 | 3 | Recargar tras activar | Muestra "La contraseña ya fue creada" y no permite crear otra. |
 | 4 | Abrir resultado en otro navegador | No muestra el formulario; indica usar el navegador del pago o contactar al colegio. |
 | 5 | Anular o rechazar en Flow | Mensaje "El pago no se completó"; se puede reintentar sin reiniciar el contador. |
@@ -307,7 +307,7 @@ Pendiente opcional: tarea programada diaria (Vercel Cron) que llame `expirar_res
 | 4 | Ficha y documentos (4a/4b) | `src/app/matricula/MatriculaClient.tsx`; `src/app/api/matricula/reservas/[id]/route.ts`; `src/app/api/matricula/reservas/[id]/datos/route.ts`; `src/app/api/matricula/reservas/[id]/documentos/route.ts` | Sí | Build OK; integración Supabase pendiente |
 | 5a | Cliente Flow e inicio del pago | `src/lib/server/flow.ts`; `src/lib/server/flow.test.mjs`; `src/app/api/matricula/reservas/[id]/pago/route.ts`; `src/app/matricula/MatriculaClient.tsx` | Sí | Prueba de firma OK; `npm run build` OK con recomendación de seguridad de Next.js; sandbox pendiente |
 | 5b | Confirmación, retorno y resultado | `src/lib/server/pagos-flow.ts`; `src/app/api/pagos/flow/confirmacion/route.ts`; `src/app/api/pagos/flow/retorno/route.ts`; `src/app/api/pagos/flow/estado/route.ts`; `src/app/matricula/resultado/` | Sí | Build OK; integración sandbox pendiente |
-| 6 | Cuenta y contraseña del alumno | `src/lib/server/correo.ts`; `src/lib/server/plantillas-correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/api/matricula/reservas/[id]/cuenta/route.ts`; `src/app/matricula/resultado/` | Sí | Build y pruebas focalizadas OK; sandbox y Resend pendientes |
+| 6 | Cuenta, retracto y contraseña del alumno | `src/lib/server/correo.ts`; `src/lib/server/plantillas-correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/api/matricula/reservas/[id]/cuenta/route.ts`; `src/app/matricula/resultado/` | Sí | Build OK; lint no configurado; validación de RPC, sandbox y Resend pendiente |
 | 6b | Mantenimiento de reservas, pagos y accesos | `src/app/api/cron/mantenimiento/route.ts`; `vercel.json` | Sí | Build OK; verificación de RPC y Storage pendiente |
 | 7 | Pruebas en sandbox | — | No | No |
 | 8 | Panel "Mis clases" | `src/app/alumno/page.tsx`; `src/app/alumno/CalendarioSemanal.tsx` | Sí | Build OK; visualización y cuenta de prueba pendientes |

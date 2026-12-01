@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldAlert } from 'lucide-react'
@@ -34,7 +34,35 @@ interface EstadoCuentaResponse {
   estudiante_email: string
   cuenta_lista: boolean
   cuenta_activada: boolean
+  retracto_guardado: boolean
+  apoderado_email: string
 }
+
+const BANCOS = [
+  'BancoEstado',
+  'Banco de Chile / Edwards',
+  'Banco Santander',
+  'Banco BCI',
+  'Scotiabank',
+  'Banco Itaú',
+  'Banco Falabella',
+  'Banco Ripley',
+  'Banco Security',
+  'Banco BICE',
+  'Banco Consorcio',
+  'Banco Internacional',
+  'Coopeuch',
+  'Tenpo',
+  'Mercado Pago',
+  'MACH',
+  'Otro',
+]
+
+const TIPOS_CUENTA = [
+  { value: 'corriente', label: 'Cuenta corriente' },
+  { value: 'vista', label: 'Cuenta vista / CuentaRUT / chequera electrónica' },
+  { value: 'ahorro', label: 'Cuenta de ahorro' },
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,6 +92,8 @@ function parseEstadoCuenta(value: unknown): EstadoCuentaResponse | null {
     || typeof value.estudiante_email !== 'string'
     || typeof value.cuenta_lista !== 'boolean'
     || typeof value.cuenta_activada !== 'boolean'
+    || typeof value.retracto_guardado !== 'boolean'
+    || typeof value.apoderado_email !== 'string'
   ) {
     return null
   }
@@ -72,6 +102,8 @@ function parseEstadoCuenta(value: unknown): EstadoCuentaResponse | null {
     estudiante_email: value.estudiante_email,
     cuenta_lista: value.cuenta_lista,
     cuenta_activada: value.cuenta_activada,
+    retracto_guardado: value.retracto_guardado,
+    apoderado_email: value.apoderado_email,
   }
 }
 
@@ -86,13 +118,30 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(Boolean(pagoId))
   const [accountState, setAccountState] = useState<
-    'idle' | 'loading' | 'form' | 'already-created' | 'unavailable' | 'error'
+    'idle' | 'loading' | 'retracto' | 'form' | 'already-created' | 'unavailable' | 'error'
   >('idle')
   const [accountError, setAccountError] = useState<string | null>(null)
   const [studentEmail, setStudentEmail] = useState('')
+  const [apoderadoEmail, setApoderadoEmail] = useState('')
   const [password, setPassword] = useState('')
   const [passwordConfirmation, setPasswordConfirmation] = useState('')
   const [submittingPassword, setSubmittingPassword] = useState(false)
+  const [retractoBanco, setRetractoBanco] = useState('')
+  const [retractoNombreBanco, setRetractoNombreBanco] = useState('')
+  const [retractoTipoCuenta, setRetractoTipoCuenta] = useState('')
+  const [retractoNumeroCuenta, setRetractoNumeroCuenta] = useState('')
+  const [retractoTitularNombre, setRetractoTitularNombre] = useState('')
+  const [retractoTitularRut, setRetractoTitularRut] = useState('')
+  const [retractoCorreo, setRetractoCorreo] = useState('')
+  const [submittingRetracto, setSubmittingRetracto] = useState(false)
+  const [retractoCampoError, setRetractoCampoError] = useState<string | null>(null)
+  const bancoRef = useRef<HTMLSelectElement>(null)
+  const nombreBancoRef = useRef<HTMLInputElement>(null)
+  const tipoCuentaRef = useRef<HTMLSelectElement>(null)
+  const numeroCuentaRef = useRef<HTMLInputElement>(null)
+  const titularNombreRef = useRef<HTMLInputElement>(null)
+  const titularRutRef = useRef<HTMLInputElement>(null)
+  const correoRetractoRef = useRef<HTMLInputElement>(null)
 
   const consultarCuenta = useCallback(async (reservaId: string) => {
     setAccountState('loading')
@@ -121,7 +170,15 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
       }
 
       setStudentEmail(account.estudiante_email)
-      setAccountState(account.cuenta_activada ? 'already-created' : 'form')
+      if (account.cuenta_activada) {
+        setAccountState('already-created')
+      } else if (!account.retracto_guardado) {
+        setApoderadoEmail(account.apoderado_email)
+        setRetractoCorreo(account.apoderado_email)
+        setAccountState('retracto')
+      } else {
+        setAccountState('form')
+      }
     } catch (requestError) {
       setAccountError(requestError instanceof Error
         ? requestError.message
@@ -129,6 +186,40 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
       setAccountState('error')
     }
   }, [])
+
+  const enfocarCampoRetracto = (campo: string | null) => {
+    switch (campo) {
+      case 'banco':
+        if (retractoBanco === 'Otro') nombreBancoRef.current?.focus()
+        else bancoRef.current?.focus()
+        break
+      case 'nombre_banco':
+        nombreBancoRef.current?.focus()
+        break
+      case 'tipo_cuenta':
+        tipoCuentaRef.current?.focus()
+        break
+      case 'numero_cuenta':
+        numeroCuentaRef.current?.focus()
+        break
+      case 'titular_nombre':
+        titularNombreRef.current?.focus()
+        break
+      case 'titular_rut':
+        titularRutRef.current?.focus()
+        break
+      case 'correo':
+        correoRetractoRef.current?.focus()
+        break
+      default:
+        break
+    }
+  }
+
+  const limpiarErrorRetracto = () => {
+    setAccountError(null)
+    setRetractoCampoError(null)
+  }
 
   useEffect(() => {
     if (!pagoId) {
@@ -232,6 +323,74 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
     }
   }, [consultarCuenta, pagoId])
 
+  const guardarRetracto = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setAccountError(null)
+    setRetractoCampoError(null)
+
+    if (!payment) {
+      setAccountError('No se pudo verificar el pago. Actualiza la página.')
+      return
+    }
+
+    setSubmittingRetracto(true)
+    try {
+      const response = await fetch(`/api/matricula/reservas/${payment.reserva_id}/cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion: 'guardar_retracto',
+          datos: {
+            banco: retractoBanco === 'Otro' ? retractoNombreBanco.trim() : retractoBanco,
+            tipo_cuenta: retractoTipoCuenta,
+            numero_cuenta: retractoNumeroCuenta.trim(),
+            titular_nombre: retractoTitularNombre.trim(),
+            titular_rut: retractoTitularRut.trim(),
+            correo: retractoCorreo.trim(),
+          },
+        }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      })
+      const result: unknown = await response.json()
+
+      if (response.status === 401 || response.status === 404) {
+        setAccountState('unavailable')
+        return
+      }
+      if (response.status === 400) {
+        setAccountError(mensajeError(result, 'Los datos del formulario no son válidos.'))
+        const campo = isRecord(result) && typeof result.campo === 'string'
+          ? result.campo
+          : null
+        setRetractoCampoError(campo)
+        enfocarCampoRetracto(campo)
+        return
+      }
+      if (!response.ok) {
+        throw new Error(mensajeError(result, 'No se pudieron guardar los datos bancarios.'))
+      }
+      if (!isRecord(result) || result.ok !== true) {
+        throw new Error('No se pudo confirmar el guardado de los datos bancarios.')
+      }
+
+      setRetractoBanco('')
+      setRetractoNombreBanco('')
+      setRetractoTipoCuenta('')
+      setRetractoNumeroCuenta('')
+      setRetractoTitularNombre('')
+      setRetractoTitularRut('')
+      setRetractoCorreo('')
+      setAccountState('form')
+    } catch (requestError) {
+      setAccountError(requestError instanceof Error
+        ? requestError.message
+        : 'No se pudieron guardar los datos bancarios.')
+    } finally {
+      setSubmittingRetracto(false)
+    }
+  }
+
   const crearContrasena = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setAccountError(null)
@@ -263,6 +422,19 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
 
       if (response.status === 401 || response.status === 404) {
         setAccountState('unavailable')
+        return
+      }
+      if (
+        response.status === 409
+        && isRecord(result)
+        && result.paso === 'retracto'
+      ) {
+        setRetractoCorreo(apoderadoEmail)
+        setPassword('')
+        setPasswordConfirmation('')
+        setAccountError(null)
+        setRetractoCampoError(null)
+        setAccountState('retracto')
         return
       }
       if (!response.ok) {
@@ -303,7 +475,9 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
   const status = payment?.estado
   const waiting = status === 'creado' || status === 'pendiente'
   const paymentApproved = status === 'pagado'
-  const icon = accountState === 'already-created' || accountState === 'form'
+  const icon = accountState === 'already-created'
+    || accountState === 'form'
+    || accountState === 'retracto'
     ? <CheckCircle2 className="h-8 w-8 text-[#3D7A56]" aria-hidden="true" />
     : waiting || paymentApproved || accountState === 'loading'
       ? <Clock3 className="h-8 w-8 text-[#4B8ECB]" aria-hidden="true" />
@@ -316,6 +490,8 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
     message = 'Pago recibido. Estamos creando la cuenta del estudiante…'
   } else if (paymentApproved && accountState === 'loading') {
     message = 'Pago recibido. Estamos preparando la activación de la cuenta…'
+  } else if (paymentApproved && accountState === 'retracto') {
+    message = '¡Pago confirmado! Antes de crear la contraseña, indícanos una cuenta para devoluciones.'
   } else if (paymentApproved && accountState === 'form') {
     message = '¡Matrícula confirmada! Crea la contraseña del estudiante para iniciar sesión.'
   } else if (paymentApproved && accountState === 'already-created') {
@@ -362,8 +538,189 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
             </p>
           )}
 
+          {paymentApproved && accountState === 'retracto' && (
+            <form onSubmit={guardarRetracto} className="mt-8 w-full max-w-md space-y-5 text-left">
+              <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Paso 1 de 2 · Datos para devoluciones
+              </p>
+              <h2 className="text-center text-xl font-bold">Datos para devoluciones</h2>
+              <p className="text-sm leading-6 text-slate-700">
+                En caso de que usted necesite retractarse, de acuerdo a los términos y condiciones de nuestro servicio y a fin de no demorar la reserva de pago, por favor indíquenos los datos de transferencia de su cuenta bancaria.
+              </p>
+              <p className="text-xs leading-5 text-slate-500">
+                Usaremos estos datos solo para devolverle dinero cuando corresponda.
+              </p>
+
+              <div>
+                <label htmlFor="refund-bank" className="mb-1.5 block text-sm font-semibold">
+                  Banco
+                </label>
+                <select
+                  ref={bancoRef}
+                  id="refund-bank"
+                  value={retractoBanco}
+                  onChange={(event) => {
+                    setRetractoBanco(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  aria-invalid={retractoCampoError === 'banco'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                >
+                  <option value="" disabled>Selecciona un banco</option>
+                  {BANCOS.map((banco) => (
+                    <option key={banco} value={banco}>{banco}</option>
+                  ))}
+                </select>
+                {retractoBanco === 'Otro' && (
+                  <div className="mt-4">
+                    <label htmlFor="refund-bank-name" className="mb-1.5 block text-sm font-semibold">
+                      Nombre del banco
+                    </label>
+                    <input
+                      ref={nombreBancoRef}
+                      id="refund-bank-name"
+                      type="text"
+                      value={retractoNombreBanco}
+                      onChange={(event) => {
+                        setRetractoNombreBanco(event.target.value)
+                        limpiarErrorRetracto()
+                      }}
+                      maxLength={254}
+                      autoComplete="off"
+                      aria-invalid={retractoCampoError === 'nombre_banco'
+                        || (retractoCampoError === 'banco' && retractoBanco === 'Otro')}
+                      required
+                      className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="refund-account-type" className="mb-1.5 block text-sm font-semibold">
+                  Tipo de cuenta
+                </label>
+                <select
+                  ref={tipoCuentaRef}
+                  id="refund-account-type"
+                  value={retractoTipoCuenta}
+                  onChange={(event) => {
+                    setRetractoTipoCuenta(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  aria-invalid={retractoCampoError === 'tipo_cuenta'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                >
+                  <option value="" disabled>Selecciona el tipo de cuenta</option>
+                  {TIPOS_CUENTA.map(({ value, label }) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="refund-account-number" className="mb-1.5 block text-sm font-semibold">
+                  Número de cuenta
+                </label>
+                <input
+                  ref={numeroCuentaRef}
+                  id="refund-account-number"
+                  type="text"
+                  inputMode="numeric"
+                  value={retractoNumeroCuenta}
+                  onChange={(event) => {
+                    setRetractoNumeroCuenta(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  maxLength={25}
+                  autoComplete="off"
+                  aria-invalid={retractoCampoError === 'numero_cuenta'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="refund-holder-name" className="mb-1.5 block text-sm font-semibold">
+                  Nombre del titular
+                </label>
+                <input
+                  ref={titularNombreRef}
+                  id="refund-holder-name"
+                  type="text"
+                  value={retractoTitularNombre}
+                  onChange={(event) => {
+                    setRetractoTitularNombre(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  maxLength={120}
+                  autoComplete="name"
+                  aria-invalid={retractoCampoError === 'titular_nombre'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="refund-holder-rut" className="mb-1.5 block text-sm font-semibold">
+                  RUT del titular
+                </label>
+                <input
+                  ref={titularRutRef}
+                  id="refund-holder-rut"
+                  type="text"
+                  value={retractoTitularRut}
+                  onChange={(event) => {
+                    setRetractoTitularRut(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  placeholder="12.345.678-9"
+                  maxLength={12}
+                  autoComplete="off"
+                  aria-invalid={retractoCampoError === 'titular_rut'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="refund-email" className="mb-1.5 block text-sm font-semibold">
+                  Correo electrónico
+                </label>
+                <input
+                  ref={correoRetractoRef}
+                  id="refund-email"
+                  type="email"
+                  value={retractoCorreo}
+                  onChange={(event) => {
+                    setRetractoCorreo(event.target.value)
+                    limpiarErrorRetracto()
+                  }}
+                  maxLength={254}
+                  autoComplete="email"
+                  aria-invalid={retractoCampoError === 'correo'}
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingRetracto}
+                className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submittingRetracto ? 'Guardando…' : 'Guardar y continuar'}
+              </button>
+            </form>
+          )}
+
           {paymentApproved && accountState === 'form' && (
             <form onSubmit={crearContrasena} className="mt-8 w-full max-w-md space-y-5 text-left">
+              <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Paso 2 de 2 · Contraseña del estudiante
+              </p>
               <h2 className="text-center text-xl font-bold">Crea la contraseña del estudiante</h2>
               <div>
                 <label htmlFor="student-email" className="mb-1.5 block text-sm font-semibold">

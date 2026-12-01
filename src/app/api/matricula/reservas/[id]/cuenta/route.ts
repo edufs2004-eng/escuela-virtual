@@ -15,6 +15,15 @@ interface RouteContext {
   params: Promise<{ id: string }>
 }
 
+interface DatosRetracto {
+  banco: string
+  tipo_cuenta: string
+  numero_cuenta: string
+  titular_nombre: string
+  titular_rut: string
+  correo: string
+}
+
 function respuestaJson(body: object, status = 200) {
   const response = NextResponse.json(body, { status })
   response.headers.set('Cache-Control', 'no-store')
@@ -27,6 +36,40 @@ function firstRow(value: unknown): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function esTextoMaximo(value: unknown): value is string {
+  return typeof value === 'string' && Array.from(value).length <= 254
+}
+
+function parseDatosRetracto(value: unknown): DatosRetracto | null {
+  if (!isRecord(value)) return null
+
+  const {
+    banco,
+    tipo_cuenta,
+    numero_cuenta,
+    titular_nombre,
+    titular_rut,
+    correo,
+  } = value
+  if (
+    !esTextoMaximo(banco)
+    || !esTextoMaximo(tipo_cuenta)
+    || !esTextoMaximo(numero_cuenta)
+    || !esTextoMaximo(titular_nombre)
+    || !esTextoMaximo(titular_rut)
+    || !esTextoMaximo(correo)
+  ) return null
+
+  return {
+    banco,
+    tipo_cuenta,
+    numero_cuenta,
+    titular_nombre,
+    titular_rut,
+    correo,
+  }
 }
 
 function motivoCorreo(error: unknown): string {
@@ -85,7 +128,14 @@ export async function POST(request: Request, context: RouteContext) {
   if (tooLarge) {
     return respuestaJson({ error: 'La solicitud excede el tamaño permitido.' }, 413)
   }
-  if (!isRecord(body) || (body.accion !== 'estado' && body.accion !== 'crear')) {
+  if (
+    !isRecord(body)
+    || (
+      body.accion !== 'estado'
+      && body.accion !== 'crear'
+      && body.accion !== 'guardar_retracto'
+    )
+  ) {
     return respuestaJson({ error: 'La operación solicitada no es válida.' }, 400)
   }
 
@@ -125,11 +175,69 @@ export async function POST(request: Request, context: RouteContext) {
         return respuestaJson({ error: 'No se pudo consultar la cuenta del estudiante.' }, 502)
       }
 
+      const { data: retractoData, error: retractoError } = await supabase.rpc(
+        'datos_retracto_matricula',
+        { p_reserva_id: id, p_token_acceso: token },
+      )
+      if (retractoError) {
+        if (retractoError.code === 'P0002') {
+          return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+        }
+        console.error('Falló datos_retracto_matricula:', { code: retractoError.code })
+        return respuestaJson({ error: 'No se pudieron consultar los datos para devoluciones.' }, 502)
+      }
+
+      const retracto = firstRow(retractoData)
+      if (retracto === null || retracto === undefined) {
+        return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+      }
+      if (
+        !isRecord(retracto)
+        || typeof retracto.guardado !== 'boolean'
+        || typeof retracto.apoderado_email !== 'string'
+      ) {
+        console.error('datos_retracto_matricula devolvió una respuesta inválida.')
+        return respuestaJson({ error: 'No se pudieron consultar los datos para devoluciones.' }, 502)
+      }
+
       return respuestaJson({
         estudiante_email: account.estudiante_email,
         cuenta_lista: account.cuenta_lista,
         cuenta_activada: account.cuenta_activada,
+        retracto_guardado: retracto.guardado,
+        apoderado_email: retracto.apoderado_email,
       })
+    }
+
+    if (body.accion === 'guardar_retracto') {
+      const datos = parseDatosRetracto(body.datos)
+      if (!datos) {
+        return respuestaJson({ error: 'Los datos del formulario no son válidos.' }, 400)
+      }
+
+      const { data, error } = await supabase.rpc('guardar_datos_retracto', {
+        p_reserva_id: id,
+        p_token_acceso: token,
+        p_datos: datos,
+      })
+      if (error) {
+        if (error.code === 'P0001') {
+          return respuestaJson({ error: error.message, campo: error.details ?? null }, 400)
+        }
+        if (error.code === 'P0002') {
+          return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+        }
+        console.error('Falló guardar_datos_retracto:', { code: error.code })
+        return respuestaJson({ error: 'No se pudieron guardar los datos bancarios.' }, 502)
+      }
+      if (data !== true) {
+        console.error('guardar_datos_retracto devolvió una respuesta falsa.', {
+          code: 'respuesta_falsa',
+        })
+        return respuestaJson({ error: 'No se pudieron guardar los datos bancarios.' }, 502)
+      }
+
+      return respuestaJson({ ok: true })
     }
 
     if (typeof body.password !== 'string') {
@@ -138,6 +246,38 @@ export async function POST(request: Request, context: RouteContext) {
     const passwordLength = Array.from(body.password).length
     if (passwordLength < 8 || passwordLength > 72) {
       return respuestaJson({ error: 'La contraseña debe tener entre 8 y 72 caracteres.' }, 400)
+    }
+
+    const { data: retractoData, error: retractoError } = await supabase.rpc(
+      'datos_retracto_matricula',
+      { p_reserva_id: id, p_token_acceso: token },
+    )
+    if (retractoError) {
+      if (retractoError.code === 'P0002') {
+        return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+      }
+      console.error('Falló datos_retracto_matricula antes de activar la cuenta:', {
+        code: retractoError.code,
+      })
+      return respuestaJson({ error: 'No se pudieron consultar los datos para devoluciones.' }, 502)
+    }
+    const retracto = firstRow(retractoData)
+    if (retracto === null || retracto === undefined) {
+      return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+    }
+    if (
+      !isRecord(retracto)
+      || typeof retracto.guardado !== 'boolean'
+      || typeof retracto.apoderado_email !== 'string'
+    ) {
+      console.error('datos_retracto_matricula devolvió una respuesta inválida antes de activar la cuenta.')
+      return respuestaJson({ error: 'No se pudieron consultar los datos para devoluciones.' }, 502)
+    }
+    if (!retracto.guardado) {
+      return respuestaJson({
+        error: 'Primero completa los datos para devoluciones.',
+        paso: 'retracto',
+      }, 409)
     }
 
     const { data: studentData, error: studentError } = await supabase.rpc(
