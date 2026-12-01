@@ -38,6 +38,11 @@ const diasSemana = [
   'Domingo',
 ]
 
+const nivelesEscolares = [
+  ...Array.from({ length: 8 }, (_, index) => `${index + 1}.º Básico`),
+  ...Array.from({ length: 4 }, (_, index) => `${index + 1}.º Medio`),
+]
+
 interface OperationFeedback {
   type: 'error' | 'success'
   title: string
@@ -122,7 +127,7 @@ export default function AdminRamosPage() {
   const router = useRouter()
 
   // Estados para el formulario de nuevo bloque
-  const [nivel, setNivel] = useState('1.º Medio')
+  const [nivel, setNivel] = useState('1.º Básico')
   const [asignatura, setAsignatura] = useState('Matemáticas')
   const [horarioId, setHorarioId] = useState('')
   const [profesor, setProfesor] = useState('')
@@ -836,12 +841,9 @@ export default function AdminRamosPage() {
             <div>
               <label className="block text-xs font-bold text-[#1A2C42] mb-1">Nivel</label>
               <select value={nivel} onChange={(e) => setNivel(e.target.value)} className="w-full bg-[#EAF2F8] border border-slate-300 rounded-xl p-2.5 text-xs">
-                <option>7.º Básico</option>
-                <option>8.º Básico</option>
-                <option>1.º Medio</option>
-                <option>2.º Medio</option>
-                <option>3.º Medio</option>
-                <option>4.º Medio</option>
+                {nivelesEscolares.map((opcion) => (
+                  <option key={opcion}>{opcion}</option>
+                ))}
               </select>
             </div>
 
