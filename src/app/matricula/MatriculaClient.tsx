@@ -74,6 +74,20 @@ interface ArancelNivel {
   arancel_clp: number
 }
 
+type GrupoArancelId = 'basica_inicial' | 'basica_superior' | 'media'
+
+interface ValorArancelGrupo {
+  matricula_clp: number
+  arancel_clp: number
+  niveles: string[]
+}
+
+interface ArancelPorGrupo {
+  id: GrupoArancelId
+  nombre: string
+  valores: ValorArancelGrupo[]
+}
+
 interface FichaMatricula {
   estudiante_nombre: string
   estudiante_tipo_id: string
@@ -220,6 +234,54 @@ function normalizarHorario(horario: string) {
     .toLocaleLowerCase('es-CL')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+}
+
+function obtenerGrupoArancel(nivel: string): GrupoArancelId | null {
+  const normalizado = normalizarHorario(nivel)
+  const basico = normalizado.match(/^(\d+)\D*basico$/)
+  if (basico) {
+    const curso = Number(basico[1])
+    if (curso >= 1 && curso <= 4) return 'basica_inicial'
+    if (curso >= 5 && curso <= 8) return 'basica_superior'
+    return null
+  }
+
+  const medioNumerico = normalizado.match(/^(\d+)\D*medio$/)
+  if (medioNumerico) {
+    const curso = Number(medioNumerico[1])
+    return curso >= 1 && curso <= 4 ? 'media' : null
+  }
+
+  const medioRomano = normalizado.match(/^(iv|iii|ii|i)\D*medio$/)
+  return medioRomano ? 'media' : null
+}
+
+function agruparAranceles(aranceles: ArancelNivel[]): ArancelPorGrupo[] {
+  const grupos: ArancelPorGrupo[] = [
+    { id: 'basica_inicial', nombre: '1° a 4° básico', valores: [] },
+    { id: 'basica_superior', nombre: '5° a 8° básico', valores: [] },
+    { id: 'media', nombre: '1° a 4° medio', valores: [] },
+  ]
+
+  for (const arancel of aranceles) {
+    const grupo = grupos.find(({ id }) => id === obtenerGrupoArancel(arancel.nivel))
+    if (!grupo) continue
+
+    const valorExistente = grupo.valores.find((valor) =>
+      valor.matricula_clp === arancel.matricula_clp
+      && valor.arancel_clp === arancel.arancel_clp)
+    if (valorExistente) {
+      valorExistente.niveles.push(arancel.nivel)
+    } else {
+      grupo.valores.push({
+        matricula_clp: arancel.matricula_clp,
+        arancel_clp: arancel.arancel_clp,
+        niveles: [arancel.nivel],
+      })
+    }
+  }
+
+  return grupos.filter((grupo) => grupo.valores.length > 0)
 }
 
 function getTramoHorario(horario: string) {
@@ -737,6 +799,25 @@ export default function MatriculaPage() {
   }, [bloques, nivel])
 
   const arancelAnual = aranceles.find((arancel) => arancel.nivel === (resumen?.nivel ?? nivel))?.arancel_clp
+  const arancelesAgrupados = useMemo(() => agruparAranceles(aranceles), [aranceles])
+  const documentosObligatoriosFaltantes = useMemo(() => {
+    const faltantes = new Map<string, string>()
+    for (const faltante of resumen?.documentos_faltantes ?? []) {
+      const tipo = tiposDocumento.find((documento) => documento.codigo === faltante.codigo)
+      if (!tipo || tipo.obligatorio) faltantes.set(faltante.codigo, faltante.nombre)
+    }
+
+    const documentosSubidos = new Set((resumen?.documentos ?? []).map((documento) => documento.tipo))
+    for (const tipo of tiposDocumento) {
+      if (!tipo.obligatorio) {
+        faltantes.delete(tipo.codigo)
+      } else if (!documentosSubidos.has(tipo.codigo)) {
+        faltantes.set(tipo.codigo, tipo.nombre)
+      }
+    }
+
+    return Array.from(faltantes, ([codigo, nombre]) => ({ codigo, nombre }))
+  }, [resumen, tiposDocumento])
   const seleccionCompleta = subjects.every((subject) => Boolean(selecciones[subject]))
   const fichaSoloLectura = resumenLoading || !resumen || resumen.estado !== 'activa'
   const camposFichaObligatorios = [
@@ -769,6 +850,15 @@ export default function MatriculaPage() {
     motivosBloqueoPago.push(`Completa estos campos: ${camposFichaPendientes.join(', ')}.`)
   }
   if (!ficha.consentimiento) motivosBloqueoPago.push('Acepta los Términos y Condiciones.')
+  if (catalogosLoading) motivosBloqueoPago.push('Espera a que se carguen los requisitos de documentos.')
+  else if (catalogosError || tiposDocumento.length === 0) {
+    motivosBloqueoPago.push('No se pudieron verificar los requisitos de documentos.')
+  }
+  if (documentosObligatoriosFaltantes.length > 0) {
+    motivosBloqueoPago.push(
+      `Sube los documentos obligatorios: ${documentosObligatoriosFaltantes.map(({ nombre }) => nombre).join(', ')}.`,
+    )
+  }
   if (fichaModificada) motivosBloqueoPago.push('Guarda la ficha después de completar o cambiar los datos.')
   if (resumenLoading) motivosBloqueoPago.push('Espera a que termine la validación de la ficha.')
   else if (!resumen) motivosBloqueoPago.push('No se pudo verificar la ficha de matrícula.')
@@ -778,6 +868,10 @@ export default function MatriculaPage() {
   const puedeContinuarAPago = Boolean(reserva)
     && segundosRestantes > 0
     && fichaCompleta
+    && !catalogosLoading
+    && !catalogosError
+    && tiposDocumento.length > 0
+    && documentosObligatoriosFaltantes.length === 0
     && !fichaModificada
     && !fichaSoloLectura
 
@@ -882,18 +976,12 @@ export default function MatriculaPage() {
   }
 
   const continuarAPago = () => {
-    if (
-      !reserva
-      || segundosRestantes <= 0
-      || !fichaCompleta
-      || fichaModificada
-      || fichaSoloLectura
-    ) return
+    if (!puedeContinuarAPago) return
     setEtapa('pago')
   }
 
   const iniciarPagoFlow = async () => {
-    if (!reserva || iniciandoPago || segundosRestantes <= 0) return
+    if (!reserva || !puedeContinuarAPago || iniciandoPago || segundosRestantes <= 0) return
 
     setIniciandoPago(true)
     setActionError(null)
@@ -1272,7 +1360,7 @@ export default function MatriculaPage() {
                 : etapa === 'seleccion'
                 ? 'Elige un horario para cada asignatura obligatoria. Las secciones equivalentes del mismo ramo y horario se muestran agrupadas.'
                 : etapa === 'documentos'
-                  ? 'Completa la ficha y adjunta documentos opcionales si los tienes disponibles.'
+                  ? 'Completa la ficha y adjunta los documentos obligatorios para continuar al pago.'
                   : etapa === 'confirmada'
                     ? 'El pago se confirmó correctamente.'
                     : 'Revisa los horarios y valores antes de pagar la matrícula con tarjeta.'}
@@ -1322,9 +1410,9 @@ export default function MatriculaPage() {
             <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="requisitos-title">
               <div className="space-y-6 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
                 <div>
-                  <h2 id="requisitos-title" className="text-lg font-bold">Documentos opcionales</h2>
+                  <h2 id="requisitos-title" className="text-lg font-bold">Documentos obligatorios</h2>
                   <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                    Puedes adjuntarlos ahora si los tienes disponibles; no necesitas subirlos para pagar.
+                    Debes adjuntarlos durante la matrícula para continuar al pago.
                   </p>
                   {catalogosLoading ? (
                     <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando requisitos...</p>
@@ -1345,7 +1433,7 @@ export default function MatriculaPage() {
                         <li key={documento.codigo} className="rounded-xl bg-white p-4 text-sm">
                           <span className="font-semibold">{documento.nombre}</span>
                           <span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-[var(--brand-subtext)]">
-                            Opcional
+                            {documento.obligatorio ? 'Obligatorio' : 'Opcional'}
                           </span>
                           {documento.ayuda && (
                             <p className="mt-1 text-[var(--brand-subtext)]">{documento.ayuda}</p>
@@ -1376,22 +1464,31 @@ export default function MatriculaPage() {
                   <h2 className="text-lg font-bold">Valores por nivel</h2>
                   {catalogosLoading ? (
                     <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando valores...</p>
-                  ) : aranceles.length === 0 ? (
+                  ) : arancelesAgrupados.length === 0 ? (
                     <p className="mt-3 text-sm text-[var(--brand-subtext)]">No hay valores publicados.</p>
                   ) : (
                     <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-                      {aranceles.map((arancel) => (
-                        <li key={arancel.nivel} className="rounded-xl bg-white p-4 text-sm">
-                          <h3 className="font-bold">{arancel.nivel}</h3>
-                          <p className="mt-2">
-                            Matrícula (se paga ahora): <strong>{formatClp(arancel.matricula_clp)}</strong>
-                          </p>
-                          <p className="mt-1">
-                            Arancel anual (se paga en enero): <strong>{formatClp(arancel.arancel_clp)}</strong>
-                          </p>
-                          <p className="mt-1 text-[var(--brand-subtext)]">
-                            Al contado o en cuotas con tarjeta de crédito.
-                          </p>
+                      {arancelesAgrupados.map((grupo) => (
+                        <li key={grupo.id} className="rounded-xl bg-white p-4 text-sm">
+                          <h3 className="font-bold">{grupo.nombre}</h3>
+                          {grupo.valores.map((arancel) => (
+                            <div key={`${arancel.matricula_clp}-${arancel.arancel_clp}`}>
+                              {grupo.valores.length > 1 && (
+                                <p className="mt-2 text-xs text-[var(--brand-subtext)]">
+                                  Aplica a: {arancel.niveles.join(', ')}
+                                </p>
+                              )}
+                              <p className="mt-2">
+                                Matrícula (se paga ahora): <strong>{formatClp(arancel.matricula_clp)}</strong>
+                              </p>
+                              <p className="mt-1">
+                                Arancel anual (se paga en enero): <strong>{formatClp(arancel.arancel_clp)}</strong>
+                              </p>
+                              <p className="mt-1 text-[var(--brand-subtext)]">
+                                Al contado o en cuotas con tarjeta de crédito.
+                              </p>
+                            </div>
+                          ))}
                         </li>
                       ))}
                     </ul>
@@ -1399,7 +1496,7 @@ export default function MatriculaPage() {
                 </div>
 
                 <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
-                  Al elegir los horarios, tus cupos quedan apartados por un tiempo limitado para completar la ficha y pagar. Los documentos se pueden adjuntar opcionalmente.
+                  Al elegir los horarios, tus cupos quedan apartados por un tiempo limitado para completar la ficha y pagar. Debes adjuntar los documentos obligatorios para continuar a Flow.
                 </p>
 
                 <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
@@ -1484,6 +1581,7 @@ export default function MatriculaPage() {
                       || !resumen
                       || resumen.matricula_clp <= 0
                       || segundosRestantes <= 0
+                      || !puedeContinuarAPago
                       || iniciandoPago
                     }
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
@@ -1588,9 +1686,9 @@ export default function MatriculaPage() {
                     </fieldset>
 
                     <div className="rounded-xl border border-slate-200 bg-white p-5">
-                      <h3 className="font-bold">Parte 2: documentos opcionales</h3>
+                      <h3 className="font-bold">Parte 2: documentos obligatorios</h3>
                       <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                        No es obligatorio subir archivos para pagar. Si deseas adjuntarlos, se aceptan PDF, JPG o PNG de máximo 10 MB.
+                        Para continuar al pago debes adjuntar los documentos obligatorios. Se aceptan PDF, JPG o PNG de máximo 10 MB.
                       </p>
                       <div className="mt-4 space-y-4">
                         {tiposDocumento.map((tipo) => {
@@ -1604,7 +1702,7 @@ export default function MatriculaPage() {
                                   <h4 className="font-semibold">
                                     {tipo.nombre}
                                     <span className="ml-2 rounded-full bg-slate-200 px-2 py-1 text-xs font-medium">
-                                      Opcional
+                                      {tipo.obligatorio ? 'Obligatorio' : 'Opcional'}
                                     </span>
                                   </h4>
                                   {tipo.ayuda && (
@@ -1622,6 +1720,10 @@ export default function MatriculaPage() {
                                     type="file"
                                     accept="application/pdf,image/jpeg,image/png"
                                     className="sr-only"
+                                    aria-label={tipo.obligatorio
+                                      ? `${tipo.nombre} (obligatorio)`
+                                      : tipo.nombre}
+                                    aria-required={tipo.obligatorio}
                                     disabled={
                                       fichaSoloLectura
                                       || limiteAlcanzado
@@ -1791,7 +1893,9 @@ export default function MatriculaPage() {
                         <ul className="mt-2 list-disc space-y-1 pl-5">
                           {motivosBloqueoPago.map((motivo) => <li key={motivo}>{motivo}</li>)}
                         </ul>
-                        <p className="mt-2">Subir documentos no es un requisito para continuar.</p>
+                        {documentosObligatoriosFaltantes.length > 0 && (
+                          <p className="mt-2">Adjunta todos los documentos obligatorios para continuar a Flow.</p>
+                        )}
                       </div>
                     )}
 
