@@ -10,7 +10,7 @@
 
 Una familia podrá iniciar desde la página pública con un llamado a la acción —**“Selecciona tu horario”** o **“Matricúlate aquí”**—, seleccionar los cinco ramos obligatorios y sus horarios, reservar cupos temporalmente, avanzar por una etapa de documentos (sin carga real hasta que se definan los requisitos) y pagar mediante Transbank. Solo una confirmación verificada del pago convertirá la reserva en matrícula definitiva, asignará los bloques internos y creará la cuenta/perfil institucional de tipo `alumno`.
 
-Los cupos temporales vencidos o las matrículas cuyo pago no se confirme no deben quedar como cupos definitivos. El TTL inicial será de **10 minutos**, como valor de prueba sujeto a pruebas con usuarios y posible ajuste posterior. Al comenzar el proceso de pago, el sistema iniciará un nuevo período de 10 minutos para verificar el resultado.
+Los cupos temporales vencidos o las matrículas cuyo pago no se confirme no deben quedar como cupos definitivos. El TTL inicial será de **15 minutos**, como valor solicitado por el usuario y sujeto a pruebas de uso. Al comenzar el proceso de pago, el sistema iniciará un nuevo período de 10 minutos para verificar el resultado.
 
 La carga de documentos tendrá en esta primera implementación solo el paso/estructura de la experiencia. No se habilitará la carga real hasta que se definan los documentos, formatos y políticas.
 
@@ -70,8 +70,8 @@ El esquema de `horarios` conserva `etiqueta` y `descripcion`; la interfaz de adm
 
 **Decisiones ya definidas**
 
-- Usar 10 minutos como TTL inicial de prueba. No tratarlo como valor definitivo: validar con usuarios y ajustar posteriormente según resultados.
-- Al crear la reserva temporal de toma de ramos empieza el primer TTL de 10 minutos.
+- Usar 15 minutos como TTL inicial para completar la matrícula, según solicitud del usuario.
+- Al crear la reserva temporal de toma de ramos empieza el primer TTL de 15 minutos.
 - Al iniciar el proceso de pago, reiniciar el TTL a una nueva ventana de 10 minutos para verificar la transacción.
 - Incluir un botón visible de **Cancelar** en cada fase y un botón **Volver** para regresar a la fase anterior. Volver conserva el estado y la hora de vencimiento original; no reinicia ni extiende el TTL.
 - Si la persona sale de la página sin cancelar, el servidor conserva la reserva solo hasta el vencimiento persistido. Al reabrir/recargar, se muestra el tiempo restante real, sin reiniciar el contador.
@@ -91,19 +91,19 @@ El esquema de `horarios` conserva `etiqueta` y `descripcion`; la interfaz de adm
 - Antes de la carga real, recibir y aprobar la lista de documentos, formatos/tamaño, retención, permisos y limpieza.
 - Confirmar la configuración disponible de Transbank y el mecanismo de verificación de estado en backend.
 - Recibir el contacto oficial de WhatsApp antes de habilitar el icono; mientras tanto permanecerá inactivo.
-- La prueba de usuario del TTL de 10 minutos se realizará después de implementar el flujo, según la indicación del usuario; no bloquea el inicio de la Fase 1, pero debe completarse antes de considerar validada la duración.
+- La prueba de usuario del TTL de 15 minutos se realizará después de implementar el flujo; debe completarse antes de considerar validada la duración.
 
 **Trabajo**
 
 - Traducir las decisiones confirmadas en estados del flujo, eventos de inicio/cancelación/vencimiento y criterios de aceptación comprobables.
 - Comprobar con una prueba de concepto o pruebas automatizadas que los dos temporizadores tienen vencimientos separados: uno para toma/documentos y uno nuevo al iniciar pago.
-- Registrar explícitamente el resultado de la prueba de usuario que determine si se conserva o ajusta el TTL inicial de 10 minutos. Según la indicación del usuario, esta prueba se realizará cuando el flujo esté implementado; hasta entonces, 10 minutos es solo el valor inicial acordado para desarrollo, no un TTL validado.
+- Registrar explícitamente el resultado de la prueba de usuario que determine si se conserva o ajusta el TTL inicial de 15 minutos. Hasta entonces, es el valor solicitado, no un TTL validado.
 
 **Modelo de estados acordado (diseño; pendiente de implementación y verificación)**
 
 | Estado | Entrada | Salidas y efectos |
 |---|---|---|
-| `seleccion_activa` | Se crea la reserva temporal; persistir `created_at` y `expires_at = created_at + 10 minutos`. | Continuar lleva a documentos sin cambiar el vencimiento. Volver solo cambia la pantalla. Cancelar termina la reserva y libera cupos. Al vencer, pasa a `expirada` y libera cupos. |
+| `seleccion_activa` | Se crea la reserva temporal; persistir `created_at` y `expires_at = created_at + 15 minutos`. | Continuar lleva a documentos sin cambiar el vencimiento. Volver solo cambia la pantalla. Cancelar termina la reserva y libera cupos. Al vencer, pasa a `expirada` y libera cupos. |
 | `documentos` | Se continúa desde la selección con la misma reserva y expiración. | Se puede continuar sin archivos. Volver conserva selección y vencimiento. Cancelar termina la reserva y elimina los datos temporales asociados. Al vencer, pasa a `expirada` y libera cupos. |
 | `pago_en_verificacion` | Se inicia el pago; persistir una nueva expiración de 10 minutos desde ese evento y la referencia técnica del proveedor. | Volver no renueva el plazo. Cancelar solicita/consulta la cancelación, pero no elimina datos ni informa éxito mientras el resultado sea incierto. Una confirmación verificada con cupos garantizados pasa a `confirmada`; rechazo o cancelación verificados terminan la reserva y liberan cupos. Al vencer sin confirmación verificada, pasa a `expirada` y libera cupos. |
 | `confirmada` | El backend verifica el pago y completa de forma consistente matrícula, cupos y vínculo con el perfil `alumno`. | Estado terminal; reintentos deben ser idempotentes. |
@@ -147,7 +147,7 @@ Salir o recargar no genera un evento de estado ni modifica `expires_at`. La expi
 - Contar como ocupantes los cupos definitivos y las reservas temporales que sigan vigentes. Liberar automáticamente las vencidas sin depender de que el usuario vuelva a la página.
 - Agrupar en la disponibilidad pública las secciones que correspondan al mismo nivel, ramo y horario, cuando sean realmente intercambiables. Mostrar la suma de capacidades y cupos libres; conservar internamente las secciones individuales y sus capacidades.
 - Cada bloque/sección tendrá capacidad máxima de 15. Repartir reservas de manera equilibrada entre secciones equivalentes con capacidad y conservar el bloque asignado en el detalle de la reserva.
-- Si el conjunto está lleno, mostrar cero cupos y explicar que puede esperar entre 5 y 10 minutos y volver a revisar si se libera uno; no prometer que un cupo será liberado ni presentar el TTL como garantía de disponibilidad.
+- Si el conjunto está lleno, mostrar cero cupos y explicar que puede volver a revisar más tarde si se libera uno; no prometer que un cupo será liberado ni presentar el TTL como garantía de disponibilidad.
 - Restringir el acceso directo a las tablas padre/detalle y a la tabla antigua `matriculas_temporales`; permitir la creación, lectura por token, cancelación y expiración solo mediante operaciones seguras del backend. La disponibilidad pública devuelve únicamente valores agregados.
 - Programar la transición de estado a `expirada` con `pg_cron` cuando esté habilitado. Aunque no exista el cron, las reservas dejan de ocupar cupos a partir de `expires_at`; el estado puede actualizarse bajo demanda mediante la RPC o con un cron externo.
 
@@ -175,9 +175,9 @@ Salir o recargar no genera un evento de estado ni modifica `expires_at`. La expi
 - Permitir elegir nivel y seleccionar obligatoriamente un bloque por cada ramo: Matemáticas, Lenguaje, Inglés, Ciencias e Historia. Mostrar disponibilidad agregada y cupos por horario.
 - Validar que no haya ramos duplicados, conflictos según las reglas aprobadas ni selecciones sin disponibilidad antes de crear la reserva.
 - Al continuar, crear un ID temporal en Supabase y guardar asociados los datos mínimos de contacto/estudiante y la selección.
-- Iniciar el TTL inicial de 10 minutos al crear la reserva temporal. El contador visible en una esquina debe basarse en la expiración persistida por servidor, no en un reloj de navegador que pueda reiniciarse.
+- Iniciar el TTL inicial de 15 minutos al crear la reserva temporal. El contador visible en una esquina debe basarse en la expiración persistida por servidor, no en un reloj de navegador que pueda reiniciarse.
 - Incluir en cada fase botones visibles **Cancelar** y **Volver**. Volver conserva la reserva y vencimiento; permite revisar/cambiar horarios sin renovar el plazo y aplica el cambio de selección de forma consistente. Cancelar es una acción explícita que termina la reserva y libera sus cupos.
-- Si se abandona/cierra la página sin cancelar, el vencimiento del servidor manda. Al volver, recuperar el tiempo restante o informar que expiró; nunca empezar otros 10 minutos por recargar.
+- Si se abandona/cierra la página sin cancelar, el vencimiento del servidor manda. Al volver, recuperar el tiempo restante o informar que expiró; nunca empezar otros 15 minutos por recargar.
 - Al expirar, bloquear la continuación y liberar la disponibilidad mediante el mecanismo de expiración definido.
 
 **Criterios de aceptación**
@@ -264,7 +264,7 @@ Las siguientes decisiones no impiden construir el esqueleto del flujo, selector,
 3. **Horario y compatibilidad:** catálogo real de días/horas, reglas para combinar los cinco ramos y criterio de secciones intercambiables.
 4. **Cuenta institucional:** datos necesarios y mecanismo seguro para que el alumno acceda a su cuenta después de crear Auth/perfil.
 5. **Transbank:** configuración del proyecto y mecanismo oficial de consulta/notificación para verificar estados.
-6. **Prueba de usuario:** resultados para validar si el TTL inicial de 10 minutos es adecuado o requiere ajuste.
+6. **Prueba de usuario:** resultados para validar si el TTL inicial de 15 minutos es adecuado o requiere ajuste.
 7. **Contacto:** dato oficial de WhatsApp y canal/correo especializado de soporte, que no se usarán para confirmaciones y permanecerán pendientes hasta su entrega.
 
 No sustituir estas decisiones por valores elegidos únicamente por conveniencia técnica. Si una debe fijarse para implementar, obtener confirmación antes de cerrar esa fase.
@@ -292,7 +292,7 @@ La tabla se actualizará al cerrar cada fase. Los archivos concretos se completa
 | Fase | Requisito | Archivo afectado | Implementado | Verificado |
 |---|---|---|---|---|
 | 0 | Modelo de estados, eventos terminales y reglas de los dos TTL | `docs/desarrollo/hoja-ruta-toma-horarios.md` | Sí (diseño) | Sí (revisión documental; no comportamiento de servidor) |
-| 0 | TTL inicial de 10 minutos sujeto a prueba de usuario | Pendiente de prueba tras implementar el flujo | No | Pendiente; el usuario indicó que se probará después de implementar el flujo |
+| 0 | TTL inicial de 15 minutos solicitado; sujeto a prueba de usuario | `src/app/api/matricula/reservas/route.ts` | Sí: el vencimiento se persiste como `created_at + 15 minutos` y no se renueva en reintentos | Build correcto; falta probar la expiración con Supabase conectado |
 | 0 | Cancelar/volver/salir y sus efectos sobre el TTL | Pendiente de inspección | No | No |
 | 0 | Cinco ramos obligatorios y un bloque por ramo | Pendiente de inspección | No | No |
 | 0 | ID temporal con estado y transición a definitivo vinculado a `alumno` | Pendiente de inspección | No | No |
@@ -300,7 +300,7 @@ La tabla se actualizará al cerrar cada fase. Los archivos concretos se completa
 | 1 | Marca visible Escencia, CTA, contacto solo consultas y WhatsApp inactivo | `src/app/page.tsx`; `src/app/layout.tsx`; `src/app/matricula/page.tsx` | Sí: CTA lleva al flujo público separado del contacto; WhatsApp inactivo | Build y TypeScript correctos |
 | 1 | Profesor opcional en la creación/listado de bloques | `src/app/admin/ramos/page.tsx` | Sí | Build y TypeScript correctos |
 | 1 | Gestión del catálogo de horarios y selector controlado en el panel admin | `src/app/admin/ramos/page.tsx` | Sí: crea horarios con día y reloj de inicio/término, normaliza la etiqueta, no usa descripción, carga el catálogo, impide texto libre al crear bloques y guarda su `horario_id`; el listado resuelve la etiqueta mediante la relación | Build y TypeScript correctos |
-| 2 | Reservas atómicas, TTL persistido y disponibilidad agregada | Supabase conectado; `docs/desarrollo/contexto_supabase.txt` | Confirmado en el snapshot: RPCs instalados y limitados a `service_role` para crear/cancelar; disponibilidad pública agregada; la función de creación valida cinco bloques distintos, capacidad y TTL de 10 minutos. La migración local tiene contratos diferentes y requiere reconciliación | No se ejecutó SQL en esta fase. La concurrencia real y el cron de expiración deben verificarse en Supabase |
+| 2 | Reservas atómicas, TTL persistido y disponibilidad agregada | Supabase conectado; `docs/desarrollo/contexto_supabase.txt` | El RPC crea la reserva; la ruta de servidor ajusta `expires_at` a 15 minutos desde `created_at` sin extenderlo en reintentos. La migración local conserva un contrato distinto y requiere reconciliación | Build correcto; la expiración y el cron deben verificarse en Supabase |
 | 2 | Límite de 15 por sección y controles de acceso | Supabase conectado; `src/app/api/matricula/reservas/route.ts`; `docs/desarrollo/contexto_supabase.txt` | La administración crea bloques con capacidad 15 y el backend de matrícula no asigna más de 15. El snapshot no muestra un `CHECK` que impida que otro proceso eleve esa capacidad; la función instalada valida contra el valor almacenado, no contra un máximo fijo de 15. Las tablas de reserva tienen RLS activado y las RPC privadas usan `service_role` | Falta una restricción de base de datos para garantizar el máximo ante cualquier escritor; la concurrencia y la expiración automática no se validaron en Supabase |
 | 3 | Selección pública de los cinco ramos y bloques publicados | `src/app/matricula/MatriculaClient.tsx`; `src/app/api/matricula/reservas/route.ts`; `src/lib/server/matricula-reservas.ts` | Implementado: consulta disponibilidad agrupada, valida los cinco ramos y cruces, elige secciones menos ocupadas y crea la reserva mediante el RPC instalado. El RPC es la validación atómica final. Esta etapa todavía no captura datos personales de alumno/apoderado | Build correcto. Falta prueba extremo a extremo con la clave `SUPABASE_SERVICE_ROLE_KEY` configurada en el servidor; la captura de datos personales sigue pendiente |
 | 3 | Reserva persistida, timer TTL y navegación cancelar/volver | `src/app/api/matricula/reservas/[id]/route.ts`; `src/app/matricula/MatriculaClient.tsx`; `src/lib/supabase-admin.ts` | Implementado en código: el ID y vencimiento se recuperan desde Supabase, el token queda en cookie `HttpOnly`, cancelar invoca `cancelar_reserva` y recargar no reinicia el contador. Volver conserva la reserva; la selección queda bloqueada mientras esté vigente, ya que el esquema instalado no dispone de una operación para cambiar sus bloques sin renovar el TTL | No probado contra el proyecto conectado: falta configurar el secreto de servicio en el entorno de despliegue. El cambio de bloques con TTL conservado queda pendiente de una operación de base de datos aprobada |

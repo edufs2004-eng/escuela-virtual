@@ -21,9 +21,9 @@ Plataforma web full-stack para la gestión académica de la "Escuela Virtual esc
   - **Regla del Profesor Opcional:** El campo `profesor` puede ser nulo/vacío (`NULL`). Si no hay un profesor asignado, la interfaz del alumno **no debe mostrar** ningún dato del docente. El administrador puede editar el bloque más adelante para asignarlo cuando esté disponible.
 
 ## 4. Fase Actual en Desarrollo: Flujo de Matrícula y Reservas Temporales (TTL)
-- **Objetivo:** Implementar reservas temporales de 5 a 10 minutos para evitar sobre-inscripciones en tiempo real.
+- **Objetivo:** Implementar reservas temporales de 15 minutos para completar la matrícula y evitar sobre-inscripciones en tiempo real.
 - **Flujo:** 
   1. El apoderado selecciona un bloque con cupos disponibles.
   2. Se crea un registro temporal en Supabase con un ID único y temporizador (TTL).
-  3. Se bloquea 1 cupo temporalmente para otros usuarios. Si otro usuario ve el bloque lleno o con cupos en proceso, se le indica que espere de 5 a 10 min por si se libera.
+  3. Se bloquea 1 cupo temporalmente para otros usuarios. Si otro usuario ve el bloque lleno o con cupos en proceso, se le indica que revise más tarde por si se libera.
   4. El apoderado carga sus documentos y datos personales. Si completa el proceso, pasa a la pasarela de pago (Transbank/Webpay en la siguiente fase). Si expira el tiempo o abandona, el cupo se libera automáticamente.

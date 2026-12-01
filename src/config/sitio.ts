@@ -34,7 +34,7 @@ export const REDES_SOCIALES: { id: RedSocialId; nombre: string; url: string }[] 
   { id: 'instagram', nombre: 'Instagram', url: 'https://www.instagram.com/colegio_virtual_esencia/' },
   { id: 'facebook', nombre: 'Facebook', url: '' },
   { id: 'tiktok', nombre: 'TikTok', url: '' },
-  { id: 'youtube', nombre: 'YouTube', url: '' },
+  { id: 'youtube', nombre: 'YouTube', url: 'https://www.youtube.com/@esenciacv' },
 ]
 
 /** Enlace oficial de WhatsApp, por ejemplo 'https://wa.me/56912345678'. Vacío = botón deshabilitado. */

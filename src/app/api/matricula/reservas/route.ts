@@ -11,6 +11,7 @@ import {
 } from '@/lib/server/matricula-reservas'
 
 const MAX_INTENTOS_RESERVA = 10
+const TTL_RESERVA_MS = 15 * 60 * 1000
 
 interface BloqueCandidato {
   id: string
@@ -46,6 +47,92 @@ function responderConReserva(reservation: ResultadoReserva, status = 201) {
     },
   )
   return response
+}
+
+async function aplicarPlazoReserva(
+  supabase: ReturnType<typeof getSupabaseAdminClient>,
+  reservaId: string,
+): Promise<ResultadoReserva | null> {
+  const { data: reserva, error } = await supabase
+    .from('reservas_matricula')
+    .select('id, token_acceso, estado, created_at, expires_at')
+    .eq('id', reservaId)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!reserva) return null
+
+  const vencimientoActual = Date.parse(reserva.expires_at)
+  if (!Number.isFinite(vencimientoActual)) {
+    throw new Error('La reserva tiene un vencimiento inválido.')
+  }
+  if (
+    vencimientoActual <= Date.now()
+    || !['activa', 'pago_pendiente'].includes(reserva.estado)
+  ) return null
+
+  if (reserva.estado !== 'activa') {
+    return {
+      reserva_id: reserva.id,
+      token_acceso: reserva.token_acceso,
+      vence_en: reserva.expires_at,
+    }
+  }
+
+  const creadoEn = Date.parse(reserva.created_at)
+  if (!Number.isFinite(creadoEn)) {
+    throw new Error('La reserva tiene una fecha de creación inválida.')
+  }
+  const nuevoVencimiento = new Date(creadoEn + TTL_RESERVA_MS)
+  if (nuevoVencimiento.getTime() <= Date.now() || nuevoVencimiento.getTime() <= vencimientoActual) {
+    return {
+      reserva_id: reserva.id,
+      token_acceso: reserva.token_acceso,
+      vence_en: reserva.expires_at,
+    }
+  }
+
+  const nuevoVencimientoIso = nuevoVencimiento.toISOString()
+  const { data: actualizada, error: actualizacionError } = await supabase
+    .from('reservas_matricula')
+    .update({ expires_at: nuevoVencimientoIso })
+    .eq('id', reserva.id)
+    .eq('estado', 'activa')
+    .eq('expires_at', reserva.expires_at)
+    .select('id, token_acceso, estado, expires_at')
+    .maybeSingle()
+
+  if (actualizacionError) throw actualizacionError
+  if (actualizada) {
+    return {
+      reserva_id: actualizada.id,
+      token_acceso: actualizada.token_acceso,
+      vence_en: actualizada.expires_at,
+    }
+  }
+
+  const { data: vigente, error: lecturaError } = await supabase
+    .from('reservas_matricula')
+    .select('id, token_acceso, estado, expires_at')
+    .eq('id', reserva.id)
+    .maybeSingle()
+
+  if (lecturaError) throw lecturaError
+  if (!vigente) return null
+  const vencimientoVigente = Date.parse(vigente.expires_at)
+  if (!Number.isFinite(vencimientoVigente)) {
+    throw new Error('La reserva tiene un vencimiento inválido.')
+  }
+  if (
+    vencimientoVigente <= Date.now()
+    || !['activa', 'pago_pendiente'].includes(vigente.estado)
+  ) return null
+
+  return {
+    reserva_id: vigente.id,
+    token_acceso: vigente.token_acceso,
+    vence_en: vigente.expires_at,
+  }
 }
 
 async function recuperarReservaIdempotente(
@@ -254,7 +341,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'La reserva asociada a esta solicitud ya venció o terminó.' }, { status: 409 })
     }
     if (existing && 'reservation' in existing) {
-      return responderConReserva(existing.reservation)
+      const reservation = await aplicarPlazoReserva(supabase, existing.reservation.reserva_id)
+      if (!reservation) {
+        return NextResponse.json({ error: 'La reserva asociada a esta solicitud ya venció o terminó.' }, { status: 409 })
+      }
+      return responderConReserva(reservation)
     }
 
     const horarioIds = [...new Set(selections.map((selection) => selection.horario_id))]
@@ -310,7 +401,12 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'El servidor no pudo confirmar la reserva.' }, { status: 502 })
       }
 
-      return responderConReserva(reservation)
+      const reservationWithTtl = await aplicarPlazoReserva(supabase, reservation.reserva_id)
+      if (!reservationWithTtl) {
+        return NextResponse.json({ error: 'La reserva venció antes de poder confirmarse.' }, { status: 409 })
+      }
+
+      return responderConReserva(reservationWithTtl)
     }
 
     return NextResponse.json(
