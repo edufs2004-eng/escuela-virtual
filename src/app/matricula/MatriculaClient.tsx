@@ -1432,9 +1432,6 @@ export default function MatriculaPage() {
                       {tiposDocumento.map((documento) => (
                         <li key={documento.codigo} className="rounded-xl bg-white p-4 text-sm">
                           <span className="font-semibold">{documento.nombre}</span>
-                          <span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-[var(--brand-subtext)]">
-                            {documento.obligatorio ? 'Obligatorio' : 'Opcional'}
-                          </span>
                           {documento.ayuda && (
                             <p className="mt-1 text-[var(--brand-subtext)]">{documento.ayuda}</p>
                           )}
@@ -1701,9 +1698,6 @@ export default function MatriculaPage() {
                                 <div>
                                   <h4 className="font-semibold">
                                     {tipo.nombre}
-                                    <span className="ml-2 rounded-full bg-slate-200 px-2 py-1 text-xs font-medium">
-                                      {tipo.obligatorio ? 'Obligatorio' : 'Opcional'}
-                                    </span>
                                   </h4>
                                   {tipo.ayuda && (
                                     <p className="mt-1 text-sm text-[var(--brand-subtext)]">{tipo.ayuda}</p>
