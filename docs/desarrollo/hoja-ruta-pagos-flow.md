@@ -36,10 +36,10 @@ Si estás de acuerdo con la recomendación, no hay que hacer nada más. Si algun
 
 | # | Decisión | Recomendación | Motivo |
 |---|---|---|---|
-| D1 | ¿Qué se cobra en línea al matricular? | **Solo la matrícula** (en la página figura $95.000). El arancel y las cuotas, después. | Un solo cobro simple. El monto vive en el servidor (`MATRICULA_MONTO_CLP`), nunca en el navegador. |
+| D1 | ¿Qué se cobra en línea al matricular? | **Solo la matrícula** (en la página figura $95.000). El arancel y las cuotas, después. | Un solo cobro simple. La base de datos determina el monto, nunca el navegador. |
 | D2 | ¿Qué datos se piden antes de pagar? | Alumno: nombre y RUT. Apoderado: nombre, RUT, correo y teléfono (opcional). **Correo para la cuenta del alumno.** | Flow exige el correo de quien paga; la cuenta necesita un correo. Lo mínimo. |
 | D3 | ¿De quién es la cuenta? | **Una cuenta por alumno**, con un correo que no esté usado. | Supabase no permite dos usuarios con el mismo correo; hermanos = correos distintos. |
-| D4 | ¿Cómo recibe el acceso? | **Invitación por correo** de Supabase; el alumno crea su contraseña en `/cuenta/activar`. | Sin contraseñas por chat ni por la página. Requiere SMTP propio (Fase 3). |
+| D4 | ¿Cómo recibe el acceso? | Después del pago, el estudiante crea su contraseña en la página de resultado. Resend envía bienvenida al apoderado y confirmación al estudiante. | Sin enlaces de activación por correo ni contraseñas por chat. |
 | D5 | Pago aprobado que llega cuando la reserva ya venció | **No matricular automáticamente**: queda `requiere_revision` y decide administración (reembolso desde Flow o cupo manual). | Nunca se confirma una matrícula sin cupo garantizado. La orden de Flow vence 2 min antes que la reserva, así que será raro. |
 | D6 | Medios de pago | **Solo inmediatos** (tarjetas/Webpay, billeteras). Desactivar efectivo. | Los pagos en efectivo pueden confirmarse horas después; no sirven con una ventana de 10 minutos. |
 
@@ -121,9 +121,13 @@ Hoy `profiles` no tiene RLS: cualquiera con la clave pública del sitio puede le
 | Variable | Valor en pruebas |
 |---|---|
 | `FLOW_API_URL` | `https://sandbox.flow.cl/api` |
-| `FLOW_API_KEY` 23F04EB5-0575-4275-A643-493CL4499B33/ `FLOW_SECRET_KEY` 9295e92bf238b0a351323279264c0cd4c4752cf0| las del sandbox |
-| `APP_BASE_URL` | URL pública https donde Flow puede llamar (ver 3.3). En Preview, la URL fija de la rama (`…-git-<rama>-….vercel.app`) |
-| `MATRICULA_MONTO_CLP` | `95000` (o lo que defina D1) |
+| `FLOW_API_KEY`, `FLOW_SECRET_KEY` | Credenciales privadas de Flow Sandbox: definirlas solo en variables de entorno; no almacenarlas en este documento. |
+| `APP_BASE_URL` | URL pública HTTPS donde Flow puede llamar; nunca `localhost` (ver 3.3). En Preview, usa la URL fija de la rama. |
+| `RESEND_API_KEY` | Clave privada de Resend para enviar la bienvenida al apoderado y el aviso al estudiante. |
+| `EMAIL_FROM` | Remitente verificado en Resend. |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Solo si Preview usa Protection Bypass for Automation. |
+| `CRON_SECRET` | Secreto para autorizar el cron de mantenimiento en Vercel. |
+| `MATRICULA_MONTO_CLP` | No se usa en la ruta actual; la base de datos determina el monto. |
 | `SUPABASE_SERVICE_ROLE_KEY` | ya existe; usa la *Secret key* nueva (`sb_secret_…`) |
 
 En Vercel: *Settings → Environment Variables* (entorno Preview con sandbox) y luego **Redeploy**. En local: `.env.local` y reinicia `npm run dev`.
@@ -134,10 +138,8 @@ Flow no puede llamar a `localhost`. Opciones:
 - Alternativa local: un túnel (ngrok/cloudflared) y `APP_BASE_URL` = URL del túnel.
 
 **3.4 Supabase Auth**
-1. *Authentication → URL Configuration*: agrega `https://<tu-dominio>/cuenta/activar` (y la del Preview) a *Redirect URLs*.
-2. **SMTP propio** (Resend, Brevo u otro): el correo por defecto de Supabase solo envía a miembros de tu equipo y a muy pocos correos por hora. Para las primeras pruebas puedes usar tu propio correo (si eres miembro del proyecto) como "correo de la cuenta".
-3. Desactiva el registro público (*Allow new users to sign up*): las cuentas las crea el servidor; la invitación sigue funcionando.
-4. Traduce la plantilla de invitación al español (*Email Templates → Invite user*).
+1. Desactiva el registro público (*Allow new users to sign up*): el servidor crea las cuentas con `service_role`.
+2. Esta matrícula no usa invitaciones de Supabase ni `/cuenta/activar`; la contraseña se establece después del pago y Resend envía los correos descritos en la sección 3.2.
 
 ### Fase 4 — Datos del alumno y apoderado · Copilot
 
@@ -212,20 +214,17 @@ Reglas: nunca confiar en estado o monto enviados por el navegador; siempre /paym
 Criterios: en el sandbox, un pago aprobado deja pagos_matricula.estado = 'pagado' y la reserva 'confirmada'; un rechazo deja 'rechazado' y permite reintentar sin alargar el contador; recargar la página de resultado no duplica nada; enviar dos veces la confirmación con el mismo token no cambia nada; npm run build sin errores. Informe y tabla de avance al terminar.
 ```
 
-### Fase 6 — Cuenta del alumno · Copilot
+### Fase 6 — Cuenta del alumno: contraseña en el resultado · Copilot
 
 ```text
-Lee AGENTS.md y docs/desarrollo/hoja-ruta-pagos-flow.md (sección 3 y Fase 6). Implementa SOLO la Fase 6. Plan antes de editar.
+Cambio de modelo (1-dic): la contraseña se crea en la página de resultado, sin enlace de activación por correo.
 
-1. En src/lib/server/pagos-flow.ts implementar crearCuentaAlumno(reservaId):
-   - Si ya existe una fila en matriculas_alumno para la reserva, terminar (idempotente).
-   - Leer email_cuenta y nombre_alumno de datos_matricula (service_role).
-   - getSupabaseAdminClient().auth.admin.inviteUserByEmail(email_cuenta, { data: { full_name: nombre_alumno }, redirectTo: APP_BASE_URL + '/cuenta/activar' }).
-   - Si responde que el correo ya existe (otro proceso lo creó al mismo tiempo), obtener el id con rpc('id_usuario_por_email', { p_email: email_cuenta }).
-   - rpc('completar_cuenta_alumno', { p_reserva_id, p_usuario_id }) crea el perfil 'alumno' y une la matrícula. Si devuelve false o falla: console.error con el id de la reserva (sin datos personales) y no reintentar en bucle.
-2. Página src/app/cuenta/activar (cliente): el enlace de invitación trae la sesión en la URL; usar getSupabaseClient() (la detecta), pedir contraseña nueva (mínimo 8 caracteres, repetirla), supabase.auth.updateUser({ password }) y redirigir a /alumno. Si el enlace expiró o trae error: "El enlace ya no es válido. Pide uno nuevo a la escuela."
-3. No crear usuarios desde el navegador ni con signUp. No tocar login ni admin.
-Criterios: tras un pago aprobado en el sandbox llega la invitación; el enlace permite crear la contraseña; en Supabase existen el usuario en Auth, el perfil con rol 'alumno' y la fila en matriculas_alumno. Repetir la confirmación no crea otro usuario. npm run build sin errores. Informe y tabla de avance al terminar.
+1. Tras el pago, crear la cuenta del alumno sin contraseña, completar su perfil y reclamar el envío de bienvenida al apoderado.
+2. Proteger el estado y la creación de contraseña con la cookie HttpOnly de la reserva. El endpoint de cuenta solo usa las RPC de `service_role`; validar contraseñas de 8 a 72 caracteres e impedir una segunda activación.
+3. En el resultado, esperar a que la cuenta esté lista, consultar su estado con la cookie y mostrar el formulario de contraseña. Al guardarla, iniciar sesión y redirigir a `/alumno`.
+4. Resend envía la bienvenida al apoderado y, después de crear la contraseña, el aviso al estudiante. El correo al estudiante no debe retrasar la respuesta.
+5. Si se recarga tras activar, mostrar que la contraseña ya fue creada. Sin la cookie válida, no permitir activación y orientar a soporte.
+6. No crear usuarios desde el navegador ni con `signUp`. `/cuenta/activar` queda sin uso en este flujo. No tocar SQL, Flow, login ni admin.
 ```
 
 ### Fase 7 — Pruebas en el sandbox ("pruebas falsas") · A mano
@@ -240,15 +239,16 @@ Sugerencia: crea un nivel de prueba (por ejemplo "Prueba") con sus cinco bloques
 
 | # | Prueba | Qué debe pasar |
 |---|---|---|
-| 1 | Pago aprobado | Resultado "Matrícula confirmada"; pago `pagado`; reserva `confirmada`; llega la invitación. |
-| 2 | Activar la cuenta e iniciar sesión | Crea la contraseña; entra a `/alumno` (después de la Fase 8). |
-| 3 | Anular o rechazar en el checkout de Flow | Mensaje "El pago no se completó"; puedes reintentar y el contador **no** se reinicia. |
-| 4 | Doble clic en "Pagar" | Una sola orden vigente en `pagos_matricula`. |
-| 5 | Recargar el resultado / volver atrás | Sin pagos ni cuentas duplicadas. |
-| 6 | Confirmación repetida | `curl -X POST -d "token=<token>" <APP_BASE_URL>/api/pagos/flow/confirmacion` (el token está en `pagos_matricula.flow_token`; agrega el parámetro de bypass si es Preview) → nada cambia. |
-| 7 | No pagar y esperar | A los ~8 min Flow no deja pagar; a los 10 min la reserva expira y los cupos vuelven. |
-| 8 | Cupos | Tras un pago aprobado, la disponibilidad descuenta 1 cupo en cada ramo elegido. |
-| 9 | Seguridad | Con la sesión del alumno no se pueden leer otras tablas ni ver perfiles ajenos. |
+| 1 | Pago aprobado | Pago `pagado`, reserva `confirmada`, bienvenida al apoderado y formulario de contraseña en el resultado. |
+| 2 | Crear contraseña | Se crea la contraseña, se inicia sesión y se entra a `/alumno`; llega aviso al estudiante. |
+| 3 | Recargar tras activar | Muestra "La contraseña ya fue creada" y no permite crear otra. |
+| 4 | Abrir resultado en otro navegador | No muestra el formulario; indica usar el navegador del pago o contactar al colegio. |
+| 5 | Anular o rechazar en Flow | Mensaje "El pago no se completó"; se puede reintentar sin reiniciar el contador. |
+| 6 | Doble clic en "Pagar" | Una sola orden vigente en `pagos_matricula`. |
+| 7 | Confirmación repetida | `curl -X POST -d "token=<token>" <APP_BASE_URL>/api/pagos/flow/confirmacion` (agrega bypass si es Preview) → nada cambia. |
+| 8 | No pagar y esperar | A los ~8 min Flow no deja pagar; a los 10 min la reserva expira y los cupos vuelven. |
+| 9 | Cupos | Tras un pago aprobado, la disponibilidad descuenta 1 cupo en cada ramo elegido. |
+| 10 | Seguridad | Con la sesión del alumno no se pueden leer otras tablas ni ver perfiles ajenos. |
 
 Consulta para revisar cada prueba (solo lectura):
 
@@ -281,7 +281,7 @@ Criterios: el alumno de prueba ve sus cinco clases; otro alumno no ve clases aje
 
 1. Cuenta de Flow de producción verificada (puede tardar; conviene iniciarla pronto) y sus claves en el entorno **Production** de Vercel, con `FLOW_API_URL=https://www.flow.cl/api`.
 2. Medios de pago inmediatos también en producción.
-3. SMTP funcionando, plantilla en español y URL de `/cuenta/activar` del dominio real en Supabase.
+3. Resend funcionando con un remitente verificado y las variables de producción configuradas para el dominio real.
 4. Borrar los datos de prueba (script aparte).
 5. Una matrícula real de punta a punta antes de anunciarla.
 
@@ -310,7 +310,7 @@ Pendiente opcional: tarea programada diaria (Vercel Cron) que llame `expirar_res
 | 4 | Ficha y documentos (4a/4b) | `src/app/matricula/MatriculaClient.tsx`; `src/app/api/matricula/reservas/[id]/route.ts`; `src/app/api/matricula/reservas/[id]/datos/route.ts`; `src/app/api/matricula/reservas/[id]/documentos/route.ts` | Sí | Build OK; integración Supabase pendiente |
 | 5a | Cliente Flow e inicio del pago | `src/lib/server/flow.ts`; `src/lib/server/flow.test.mjs`; `src/app/api/matricula/reservas/[id]/pago/route.ts`; `src/app/matricula/MatriculaClient.tsx` | Sí | Prueba de firma OK; `npm run build` OK con recomendación de seguridad de Next.js; sandbox pendiente |
 | 5b | Confirmación, retorno y resultado | `src/lib/server/pagos-flow.ts`; `src/app/api/pagos/flow/confirmacion/route.ts`; `src/app/api/pagos/flow/retorno/route.ts`; `src/app/api/pagos/flow/estado/route.ts`; `src/app/matricula/resultado/` | Sí | Build OK; integración sandbox pendiente |
-| 6 | Cuenta del alumno | `src/lib/server/correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/cuenta/activar/` | Sí | Build OK; integración Resend/Supabase Auth pendiente |
+| 6 | Cuenta y contraseña del alumno | `src/lib/server/correo.ts`; `src/lib/server/plantillas-correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/api/matricula/reservas/[id]/cuenta/route.ts`; `src/app/matricula/resultado/` | Sí | Build y pruebas focalizadas OK; sandbox y Resend pendientes |
 | 6b | Mantenimiento de reservas, pagos y accesos | `src/app/api/cron/mantenimiento/route.ts`; `vercel.json` | Sí | Build OK; verificación de RPC y Storage pendiente |
 | 7 | Pruebas en sandbox | — | No | No |
 | 8 | Panel "Mis clases" | `src/app/login/page.tsx`; `src/app/alumno/page.tsx` | Sí | Build OK; consulta RLS y visualización con cuentas de prueba pendientes |

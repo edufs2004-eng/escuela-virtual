@@ -54,7 +54,7 @@ function anexarCookieReserva(
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: `/api/matricula/reservas/${reservaId}`,
-    maxAge: Math.max(0, Math.floor((Date.parse(pagoVenceEn) + 60 * 60 * 1000 - Date.now()) / 1000)),
+    maxAge: Math.max(0, Math.floor((Date.parse(pagoVenceEn) + 24 * 60 * 60 * 1000 - Date.now()) / 1000)),
   })
   return response
 }

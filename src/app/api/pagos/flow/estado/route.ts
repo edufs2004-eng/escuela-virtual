@@ -119,7 +119,12 @@ export async function GET(request: Request) {
       }
     }
 
-    return respuestaJson(estadoPago)
+    if (!esUuid(payment.reserva_id)) {
+      console.error('El pago no tiene un identificador de reserva válido.')
+      return respuestaJson({ error: 'No se pudo consultar la reserva del pago.' }, 502)
+    }
+
+    return respuestaJson({ ...estadoPago, reserva_id: payment.reserva_id })
   } catch (error) {
     console.error('Error al consultar el estado del pago:', {
       message: error instanceof Error ? error.message : 'Error desconocido.',

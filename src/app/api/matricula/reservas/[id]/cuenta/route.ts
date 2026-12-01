@@ -1,0 +1,248 @@
+import { after } from 'next/server'
+import { cookies } from 'next/headers'
+import { NextResponse } from 'next/server'
+import { correoContrasenaCreada } from '@/lib/server/plantillas-correo'
+import { enviarCorreo } from '@/lib/server/correo'
+import {
+  esUuid,
+  getReservaCookieName,
+  isSameOriginRequest,
+  leerJsonLimitado,
+} from '@/lib/server/matricula-reservas'
+import { getSupabaseAdminClient } from '@/lib/supabase-admin'
+
+interface RouteContext {
+  params: Promise<{ id: string }>
+}
+
+function respuestaJson(body: object, status = 200) {
+  const response = NextResponse.json(body, { status })
+  response.headers.set('Cache-Control', 'no-store')
+  return response
+}
+
+function firstRow(value: unknown): unknown {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function motivoCorreo(error: unknown): string {
+  if (!(error instanceof Error)) return 'Error desconocido'
+  if (error.message === 'Falta configurar el servicio de correo.') return error.message
+  const resendError = error.message.match(/^Resend (\d{3}) ([^:]+):/)
+  if (resendError) return `Resend ${resendError[1]} ${resendError[2]}`
+  return error.name || 'Error desconocido'
+}
+
+async function confirmarActivacion(
+  supabase: ReturnType<typeof getSupabaseAdminClient>,
+  reservaId: string,
+  exito: boolean,
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc('confirmar_activacion_cuenta', {
+      p_reserva_id: reservaId,
+      p_exito: exito,
+    })
+    if (error || data !== true) {
+      console.error('confirmar_activacion_cuenta_fallo', {
+        reservaId,
+        ...(error?.code ? { code: error.code } : {}),
+      })
+      return false
+    }
+    return true
+  } catch {
+    console.error('confirmar_activacion_cuenta_fallo', { reservaId })
+    return false
+  }
+}
+
+function obtenerUrlLogin(): string {
+  const baseUrl = process.env.APP_BASE_URL
+  if (!baseUrl) throw new Error('Falta configurar APP_BASE_URL.')
+  const url = new URL(baseUrl)
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    throw new Error('APP_BASE_URL debe usar HTTP o HTTPS.')
+  }
+  return new URL('/login', url).toString()
+}
+
+export async function POST(request: Request, context: RouteContext) {
+  if (!isSameOriginRequest(request)) {
+    return respuestaJson({ error: 'Solicitud no permitida.' }, 403)
+  }
+
+  const { id } = await context.params
+  if (!esUuid(id)) {
+    return respuestaJson({ error: 'La reserva indicada no es válida.' }, 400)
+  }
+
+  const { body, tooLarge } = await leerJsonLimitado(request, 4096)
+  if (tooLarge) {
+    return respuestaJson({ error: 'La solicitud excede el tamaño permitido.' }, 413)
+  }
+  if (!isRecord(body) || (body.accion !== 'estado' && body.accion !== 'crear')) {
+    return respuestaJson({ error: 'La operación solicitada no es válida.' }, 400)
+  }
+
+  const cookieStore = await cookies()
+  const token = cookieStore.get(getReservaCookieName(id))?.value
+  if (!token || !esUuid(token)) {
+    return respuestaJson({ error: 'No se encontró una sesión válida para esta reserva.' }, 401)
+  }
+
+  try {
+    const supabase = getSupabaseAdminClient()
+
+    if (body.accion === 'estado') {
+      const { data, error } = await supabase.rpc('estado_cuenta_matricula', {
+        p_reserva_id: id,
+        p_token_acceso: token,
+      })
+      if (error) {
+        if (error.code === 'P0002') {
+          return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+        }
+        console.error('Falló estado_cuenta_matricula:', { code: error.code })
+        return respuestaJson({ error: 'No se pudo consultar la cuenta del estudiante.' }, 502)
+      }
+
+      const account = firstRow(data)
+      if (account === null || account === undefined) {
+        return respuestaJson({ error: 'La matrícula no está confirmada o la sesión venció.' }, 404)
+      }
+      if (
+        !isRecord(account)
+        || typeof account.estudiante_email !== 'string'
+        || typeof account.cuenta_lista !== 'boolean'
+        || typeof account.cuenta_activada !== 'boolean'
+      ) {
+        console.error('estado_cuenta_matricula devolvió una respuesta inválida.')
+        return respuestaJson({ error: 'No se pudo consultar la cuenta del estudiante.' }, 502)
+      }
+
+      return respuestaJson({
+        estudiante_email: account.estudiante_email,
+        cuenta_lista: account.cuenta_lista,
+        cuenta_activada: account.cuenta_activada,
+      })
+    }
+
+    if (typeof body.password !== 'string') {
+      return respuestaJson({ error: 'Escribe una contraseña.' }, 400)
+    }
+    const passwordLength = Array.from(body.password).length
+    if (passwordLength < 8 || passwordLength > 72) {
+      return respuestaJson({ error: 'La contraseña debe tener entre 8 y 72 caracteres.' }, 400)
+    }
+
+    const { data: studentData, error: studentError } = await supabase.rpc(
+      'datos_cuenta_alumno',
+      { p_reserva_id: id },
+    )
+    if (studentError) {
+      console.error('Falló datos_cuenta_alumno durante la activación:', {
+        code: studentError.code,
+      })
+      return respuestaJson({ error: 'No se pudieron consultar los datos de la cuenta.' }, 502)
+    }
+    const student = firstRow(studentData)
+    if (
+      !isRecord(student)
+      || typeof student.estudiante_nombre !== 'string'
+      || typeof student.estudiante_email !== 'string'
+    ) {
+      console.error('datos_cuenta_alumno devolvió datos incompletos durante la activación.')
+      return respuestaJson({ error: 'No se pudieron consultar los datos de la cuenta.' }, 502)
+    }
+    const estudianteNombre = student.estudiante_nombre
+
+    const { data: claimData, error: claimError } = await supabase.rpc(
+      'reclamar_activacion_cuenta',
+      { p_reserva_id: id, p_token_acceso: token },
+    )
+    if (claimError) {
+      console.error('Falló reclamar_activacion_cuenta:', { code: claimError.code })
+      return respuestaJson({ error: 'No se pudo iniciar la activación de la cuenta.' }, 502)
+    }
+
+    const claim = firstRow(claimData)
+    if (claim === null || claim === undefined) {
+      return respuestaJson({
+        error: 'La contraseña ya fue creada o se está creando. Inicia sesión con el correo del estudiante.',
+      }, 409)
+    }
+    const alumnoId = isRecord(claim) ? claim.alumno_id : null
+    const estudianteEmail = isRecord(claim) ? claim.estudiante_email : null
+    if (
+      !isRecord(claim)
+      || !esUuid(alumnoId)
+      || typeof estudianteEmail !== 'string'
+      || !estudianteEmail
+      || estudianteEmail !== student.estudiante_email
+    ) {
+      console.error('reclamar_activacion_cuenta devolvió una respuesta inválida.', {
+        reservaId: id,
+      })
+      await confirmarActivacion(supabase, id, false)
+      return respuestaJson({ error: 'No se pudo iniciar la activación de la cuenta.' }, 502)
+    }
+
+    const { error: updateError } = await supabase.auth.admin.updateUserById(
+      alumnoId,
+      { password: body.password },
+    )
+    if (updateError) {
+      console.error('updateUserById_fallo', { reservaId: id, code: updateError.code })
+      await confirmarActivacion(supabase, id, false)
+      return respuestaJson({
+        error: 'No se pudo guardar la contraseña. Elige una contraseña válida de 8 a 72 caracteres e inténtalo nuevamente.',
+      }, 400)
+    }
+
+    if (!(await confirmarActivacion(supabase, id, true))) {
+      return respuestaJson({
+        error: 'La contraseña se guardó, pero no se pudo finalizar la activación. Contacta al colegio.',
+      }, 502)
+    }
+
+    try {
+      after(async () => {
+        try {
+          const email = correoContrasenaCreada({
+            estudianteNombre,
+            estudianteEmail,
+            urlLogin: obtenerUrlLogin(),
+          })
+          await enviarCorreo({
+            to: estudianteEmail,
+            subject: email.subject,
+            html: email.html,
+            text: email.text,
+          })
+        } catch (error) {
+          console.error('correo_contrasena_creada_fallo', {
+            reservaId: id,
+            motivo: motivoCorreo(error),
+          })
+        }
+      })
+    } catch (error) {
+      console.error('correo_contrasena_creada_fallo', {
+        reservaId: id,
+        motivo: motivoCorreo(error),
+      })
+    }
+
+    return respuestaJson({ ok: true, estudiante_email: estudianteEmail })
+  } catch (error) {
+    console.error('Error al gestionar la activación de la cuenta:', {
+      code: error instanceof Error ? error.name : 'desconocido',
+    })
+    return respuestaJson({ error: 'No se pudo completar la activación de la cuenta.' }, 502)
+  }
+}

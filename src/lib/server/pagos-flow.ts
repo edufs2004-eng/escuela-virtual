@@ -1,8 +1,10 @@
 import 'server-only'
+import { after } from 'next/server'
 import { obtenerEstadoPago } from '@/lib/server/flow'
 import { enviarCorreo } from '@/lib/server/correo'
 import { esUuid } from '@/lib/server/matricula-reservas'
 import { getSupabaseAdminClient } from '@/lib/supabase-admin'
+import { correoBienvenidaApoderado } from '@/lib/server/plantillas-correo'
 
 interface FlowPaymentStatus {
   commerceOrder: string
@@ -26,16 +28,6 @@ function firstRow(value: unknown): unknown {
 
 function optionalText(value: unknown): string | null {
   return typeof value === 'string' ? value : null
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/[&<>"']/g, (character) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  })[character] ?? character)
 }
 
 function getUuid(value: unknown): string | null {
@@ -62,6 +54,14 @@ function registrarFalloAcceso(evento: string, reservaId: string, code?: string) 
   })
 }
 
+function motivoCorreo(error: unknown): string {
+  if (!(error instanceof Error)) return 'Error desconocido'
+  if (error.message === 'Falta configurar el servicio de correo.') return error.message
+  const resendError = error.message.match(/^Resend (\d{3}) ([^:]+):/)
+  if (resendError) return `Resend ${resendError[1]} ${resendError[2]}`
+  return error.name || 'Error desconocido'
+}
+
 async function registrarResultadoEnvio(
   supabase: ReturnType<typeof getSupabaseAdminClient>,
   reservaId: string,
@@ -85,7 +85,7 @@ async function registrarResultadoEnvio(
   }
 }
 
-function crearUrlActivacion(hashedToken: string) {
+function crearUrlLogin() {
   const configuredBaseUrl = process.env.APP_BASE_URL
   if (!configuredBaseUrl) throw new Error('Falta configurar APP_BASE_URL.')
 
@@ -94,56 +94,7 @@ function crearUrlActivacion(hashedToken: string) {
     throw new Error('APP_BASE_URL debe usar HTTP o HTTPS.')
   }
 
-  const activationUrl = new URL('/cuenta/activar', appBaseUrl)
-  activationUrl.searchParams.set('token_hash', hashedToken)
-  activationUrl.searchParams.set('type', 'recovery')
-  return activationUrl.toString()
-}
-
-function construirCorreoAcceso({
-  apoderadoNombre,
-  estudianteNombre,
-  estudianteEmail,
-  nivel,
-  activationUrl,
-}: {
-  apoderadoNombre: string
-  estudianteNombre: string
-  estudianteEmail: string
-  nivel: string
-  activationUrl: string
-}) {
-  const safeApoderado = escapeHtml(apoderadoNombre)
-  const safeEstudiante = escapeHtml(estudianteNombre)
-  const safeEmail = escapeHtml(estudianteEmail)
-  const safeNivel = escapeHtml(nivel)
-  const safeActivationUrl = escapeHtml(activationUrl)
-  const subjectName = estudianteNombre.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
-
-  return {
-    subject: `Crea la contraseña de ${subjectName} – Colegio Virtual Esencia`,
-    html: [
-      `<p>Hola ${safeApoderado},</p>`,
-      `<p>La matrícula de ${safeEstudiante} en ${safeNivel} está confirmada.</p>`,
-      `<p><a href="${safeActivationUrl}">Crear contraseña</a></p>`,
-      `<p><strong>El usuario para iniciar sesión es el correo del estudiante: ${safeEmail}</strong></p>`,
-      '<p>El enlace vence en 24 horas y sirve una sola vez. Si vence, escríbenos y te enviaremos otro.</p>',
-      '<p>Si no reconoces esta matrícula, ignora este correo.</p>',
-    ].join(''),
-    text: [
-      `Hola ${apoderadoNombre},`,
-      '',
-      `La matrícula de ${estudianteNombre} en ${nivel} está confirmada.`,
-      '',
-      `Crear contraseña: ${activationUrl}`,
-      '',
-      `El usuario para iniciar sesión es el correo del estudiante: ${estudianteEmail}`,
-      '',
-      'El enlace vence en 24 horas y sirve una sola vez. Si vence, escríbenos y te enviaremos otro.',
-      '',
-      'Si no reconoces esta matrícula, ignora este correo.',
-    ].join('\n'),
-  }
+  return new URL('/login', appBaseUrl).toString()
 }
 
 function parseFlowStatus(value: unknown): FlowPaymentStatus {
@@ -319,36 +270,39 @@ export async function procesarAccesoAlumno(reservaId: string): Promise<void> {
   }
 
   try {
-    const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
-      type: 'recovery',
-      email: account.estudiante_email,
-    })
-    if (linkError) throw linkError
-
-    const hashedToken = linkData.properties?.hashed_token
-    if (!hashedToken) throw new Error('Supabase no generó el enlace de recuperación.')
-
-    const email = construirCorreoAcceso({
+    const email = correoBienvenidaApoderado({
       apoderadoNombre: guardian.apoderado_nombre,
       estudianteNombre: account.estudiante_nombre,
-      estudianteEmail: account.estudiante_email,
       nivel: reservation.nivel,
-      activationUrl: crearUrlActivacion(hashedToken),
+      estudianteEmail: account.estudiante_email,
+      urlLogin: crearUrlLogin(),
     })
 
-    await enviarCorreo({
-      to: guardian.apoderado_email,
-      subject: email.subject,
-      html: email.html,
-      text: email.text,
+    after(async () => {
+      try {
+        await enviarCorreo({
+          to: guardian.apoderado_email,
+          subject: email.subject,
+          html: email.html,
+          text: email.text,
+        })
+        await registrarResultadoEnvio(supabase, reservaId, true)
+      } catch (error) {
+        await registrarResultadoEnvio(supabase, reservaId, false)
+        console.error('correo_acceso_fallo', {
+          reservaId,
+          motivo: motivoCorreo(error),
+        })
+      }
     })
   } catch {
     await registrarResultadoEnvio(supabase, reservaId, false)
-    registrarFalloAcceso('correo_acceso_fallo', reservaId)
+    console.error('correo_acceso_fallo', {
+      reservaId,
+      motivo: 'No se pudo programar el correo de bienvenida.',
+    })
     return
   }
-
-  await registrarResultadoEnvio(supabase, reservaId, true)
 }
 
 export async function sincronizarPagoFlow(token: string): Promise<{

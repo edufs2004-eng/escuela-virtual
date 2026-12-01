@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { CheckCircle2, Clock3, RefreshCw, ShieldAlert } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldAlert } from 'lucide-react'
+import { getSupabaseClient } from '@/lib/supabase'
 
 const MATRICULA_FLOW_STORAGE_KEY = 'escencia-matricula-flow'
 const MATRICULA_PENDING_STORAGE_KEY = 'escencia-matricula-pending'
@@ -25,7 +27,13 @@ type EstadoPago = typeof ESTADOS_PAGO[number]
 interface EstadoPagoResponse {
   estado: EstadoPago
   cuenta_lista: boolean
-  acceso_enviado: boolean
+  reserva_id: string
+}
+
+interface EstadoCuentaResponse {
+  estudiante_email: string
+  cuenta_lista: boolean
+  cuenta_activada: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,7 +46,7 @@ function parseEstadoPago(value: unknown): EstadoPagoResponse | null {
     || typeof value.estado !== 'string'
     || !ESTADOS_PAGO.includes(value.estado as EstadoPago)
     || typeof value.cuenta_lista !== 'boolean'
-    || typeof value.acceso_enviado !== 'boolean'
+    || typeof value.reserva_id !== 'string'
   ) {
     return null
   }
@@ -46,15 +54,81 @@ function parseEstadoPago(value: unknown): EstadoPagoResponse | null {
   return {
     estado: value.estado as EstadoPago,
     cuenta_lista: value.cuenta_lista,
-    acceso_enviado: value.acceso_enviado,
+    reserva_id: value.reserva_id,
   }
 }
 
+function parseEstadoCuenta(value: unknown): EstadoCuentaResponse | null {
+  if (
+    !isRecord(value)
+    || typeof value.estudiante_email !== 'string'
+    || typeof value.cuenta_lista !== 'boolean'
+    || typeof value.cuenta_activada !== 'boolean'
+  ) {
+    return null
+  }
+
+  return {
+    estudiante_email: value.estudiante_email,
+    cuenta_lista: value.cuenta_lista,
+    cuenta_activada: value.cuenta_activada,
+  }
+}
+
+function mensajeError(value: unknown, fallback: string): string {
+  return isRecord(value) && typeof value.error === 'string' ? value.error : fallback
+}
+
 export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null }) {
+  const router = useRouter()
   const [payment, setPayment] = useState<EstadoPagoResponse | null>(null)
   const [timedOut, setTimedOut] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(Boolean(pagoId))
+  const [accountState, setAccountState] = useState<
+    'idle' | 'loading' | 'form' | 'already-created' | 'unavailable' | 'error'
+  >('idle')
+  const [accountError, setAccountError] = useState<string | null>(null)
+  const [studentEmail, setStudentEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [passwordConfirmation, setPasswordConfirmation] = useState('')
+  const [submittingPassword, setSubmittingPassword] = useState(false)
+
+  const consultarCuenta = useCallback(async (reservaId: string) => {
+    setAccountState('loading')
+    setAccountError(null)
+    try {
+      const response = await fetch(`/api/matricula/reservas/${reservaId}/cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion: 'estado' }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+      })
+      const result: unknown = await response.json()
+
+      if (response.status === 401 || response.status === 404) {
+        setAccountState('unavailable')
+        return
+      }
+      if (!response.ok) {
+        throw new Error(mensajeError(result, 'No se pudo consultar la cuenta del estudiante.'))
+      }
+
+      const account = parseEstadoCuenta(result)
+      if (!account || !account.cuenta_lista) {
+        throw new Error('La cuenta del estudiante todavía no está disponible.')
+      }
+
+      setStudentEmail(account.estudiante_email)
+      setAccountState(account.cuenta_activada ? 'already-created' : 'form')
+    } catch (requestError) {
+      setAccountError(requestError instanceof Error
+        ? requestError.message
+        : 'No se pudo consultar la cuenta del estudiante.')
+      setAccountState('error')
+    }
+  }, [])
 
   useEffect(() => {
     if (!pagoId) {
@@ -66,6 +140,8 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
     let timer: number | undefined
     const startedAt = Date.now()
     let localStateCleared = false
+    let waitingForAccount = false
+    let accountStateRequested = false
 
     const clearLocalEnrollmentState = () => {
       if (localStateCleared) return
@@ -81,7 +157,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
     const checkPayment = async () => {
       if (stopped) return
       const elapsed = Date.now() - startedAt
-      if (elapsed >= MAX_POLLING_MS) {
+      if (elapsed >= MAX_POLLING_MS && !waitingForAccount) {
         setTimedOut(true)
         setChecking(false)
         return
@@ -107,17 +183,26 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
         setError(null)
         if (currentPayment.estado === 'pagado') clearLocalEnrollmentState()
 
-        const terminal = [
-          'rechazado',
-          'anulado',
-          'requiere_revision',
-          'devuelto',
-          'error_creacion',
-        ].includes(currentPayment.estado)
-        const confirmed = currentPayment.estado === 'pagado'
-          && currentPayment.acceso_enviado
-        if (terminal || confirmed) {
+        if (['rechazado', 'anulado', 'requiere_revision', 'devuelto', 'error_creacion']
+          .includes(currentPayment.estado)) {
           setChecking(false)
+          return
+        }
+
+        if (currentPayment.estado === 'pagado' && !currentPayment.cuenta_lista) {
+          waitingForAccount = true
+          setChecking(true)
+          timer = window.setTimeout(checkPayment, POLLING_INTERVAL_MS)
+          return
+        }
+
+        if (currentPayment.estado === 'pagado' && currentPayment.cuenta_lista) {
+          waitingForAccount = false
+          setChecking(false)
+          if (!accountStateRequested) {
+            accountStateRequested = true
+            await consultarCuenta(currentPayment.reserva_id)
+          }
           return
         }
 
@@ -131,7 +216,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
         setError(requestError instanceof Error
           ? requestError.message
           : 'No se pudo consultar el pago.')
-        if (Date.now() - startedAt >= MAX_POLLING_MS) {
+        if (Date.now() - startedAt >= MAX_POLLING_MS && !waitingForAccount) {
           setTimedOut(true)
           setChecking(false)
           return
@@ -145,24 +230,100 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
       stopped = true
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [pagoId])
+  }, [consultarCuenta, pagoId])
+
+  const crearContrasena = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setAccountError(null)
+
+    const length = Array.from(password).length
+    if (length < 8 || length > 72) {
+      setAccountError('La contraseña debe tener entre 8 y 72 caracteres.')
+      return
+    }
+    if (password !== passwordConfirmation) {
+      setAccountError('Las contraseñas no coinciden.')
+      return
+    }
+    if (!payment || !studentEmail) {
+      setAccountError('No se pudo verificar la cuenta del estudiante. Actualiza la página.')
+      return
+    }
+
+    setSubmittingPassword(true)
+    try {
+      const response = await fetch(`/api/matricula/reservas/${payment.reserva_id}/cuenta`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accion: 'crear', password }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      })
+      const result: unknown = await response.json()
+
+      if (response.status === 401 || response.status === 404) {
+        setAccountState('unavailable')
+        return
+      }
+      if (!response.ok) {
+        setAccountError(mensajeError(result, 'No se pudo crear la contraseña. Intenta nuevamente.'))
+        return
+      }
+      if (
+        !isRecord(result)
+        || result.ok !== true
+        || result.estudiante_email !== studentEmail
+      ) {
+        throw new Error('La respuesta de activación no es válida.')
+      }
+
+      const { error: signInError } = await getSupabaseClient().auth.signInWithPassword({
+        email: studentEmail,
+        password,
+      })
+      if (signInError) {
+        console.error('La contraseña se creó, pero no se pudo iniciar sesión automáticamente:', {
+          code: signInError.code,
+        })
+        setAccountState('already-created')
+        setAccountError('La contraseña se creó, pero no se pudo iniciar sesión automáticamente. Inicia sesión con el correo del estudiante.')
+        return
+      }
+
+      router.replace('/alumno')
+    } catch (requestError) {
+      setAccountError(requestError instanceof Error
+        ? requestError.message
+        : 'No se pudo crear la contraseña. Intenta nuevamente.')
+    } finally {
+      setSubmittingPassword(false)
+    }
+  }
 
   const status = payment?.estado
-  const approvedAndAccessSent = status === 'pagado' && payment?.acceso_enviado === true
   const waiting = status === 'creado' || status === 'pendiente'
-  const icon = approvedAndAccessSent
+  const paymentApproved = status === 'pagado'
+  const icon = accountState === 'already-created' || accountState === 'form'
     ? <CheckCircle2 className="h-8 w-8 text-[#3D7A56]" aria-hidden="true" />
-    : waiting || (status === 'pagado' && payment?.acceso_enviado === false)
+    : waiting || paymentApproved || accountState === 'loading'
       ? <Clock3 className="h-8 w-8 text-[#4B8ECB]" aria-hidden="true" />
       : <ShieldAlert className="h-8 w-8 text-[#F5D372]" aria-hidden="true" />
 
   let message = 'Estamos consultando el estado de tu pago…'
   if (!pagoId) {
     message = 'No encontramos un identificador de pago válido.'
-  } else if (approvedAndAccessSent) {
-    message = '¡Matrícula confirmada! Enviamos al correo del apoderado un enlace para crear la contraseña. El usuario para iniciar sesión será el correo del estudiante.'
-  } else if (status === 'pagado') {
+  } else if (paymentApproved && !payment?.cuenta_lista) {
     message = 'Pago recibido. Estamos creando la cuenta del estudiante…'
+  } else if (paymentApproved && accountState === 'loading') {
+    message = 'Pago recibido. Estamos preparando la activación de la cuenta…'
+  } else if (paymentApproved && accountState === 'form') {
+    message = '¡Matrícula confirmada! Crea la contraseña del estudiante para iniciar sesión.'
+  } else if (paymentApproved && accountState === 'already-created') {
+    message = 'La contraseña ya fue creada. Inicia sesión con el correo del estudiante.'
+  } else if (paymentApproved && accountState === 'unavailable') {
+    message = 'Tu matrícula está confirmada. Para crear la contraseña, abre esta página en el mismo navegador donde pagaste o escríbenos a'
+  } else if (paymentApproved && accountState === 'error') {
+    message = 'No se pudo consultar la activación de la cuenta del estudiante.'
   } else if (waiting) {
     message = 'Esperando la confirmación de Flow…'
   } else if (status === 'rechazado' || status === 'anulado') {
@@ -183,19 +344,100 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           <h1 className="mt-5 text-3xl font-extrabold tracking-tight">Resultado del pago</h1>
           <p role="status" aria-live="polite" className="mt-5 text-base leading-7">
             {message}
+            {paymentApproved && accountState === 'unavailable' && (
+              <> <Link href="/#contacto" className="font-semibold text-[#4B8ECB] underline">contacto del colegio</Link>.</>
+            )}
           </p>
 
-          {checking && (
+          {(checking || accountState === 'loading') && (
             <p className="mt-5 inline-flex items-center gap-2 text-sm text-[var(--brand-subtext)]">
               <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-              Actualizando cada 3 segundos
+              {checking ? 'Actualizando cada 3 segundos' : 'Consultando la activación…'}
             </p>
           )}
 
-          {error && (
+          {(error || accountError) && (
             <p role="alert" className="mt-5 rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm text-[#9F3030]">
-              {error}
+              {accountError ?? error}
             </p>
+          )}
+
+          {paymentApproved && accountState === 'form' && (
+            <form onSubmit={crearContrasena} className="mt-8 w-full max-w-md space-y-5 text-left">
+              <h2 className="text-center text-xl font-bold">Crea la contraseña del estudiante</h2>
+              <div>
+                <label htmlFor="student-email" className="mb-1.5 block text-sm font-semibold">
+                  Usuario del estudiante
+                </label>
+                <input
+                  id="student-email"
+                  type="email"
+                  value={studentEmail}
+                  readOnly
+                  autoComplete="username"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 text-sm text-slate-700"
+                />
+              </div>
+              <div>
+                <label htmlFor="student-password" className="mb-1.5 block text-sm font-semibold">
+                  Contraseña (8 a 72 caracteres)
+                </label>
+                <input
+                  id="student-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  minLength={8}
+                  maxLength={72}
+                  autoComplete="new-password"
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+              <div>
+                <label htmlFor="student-password-confirmation" className="mb-1.5 block text-sm font-semibold">
+                  Repite la contraseña
+                </label>
+                <input
+                  id="student-password-confirmation"
+                  type="password"
+                  value={passwordConfirmation}
+                  onChange={(event) => setPasswordConfirmation(event.target.value)}
+                  minLength={8}
+                  maxLength={72}
+                  autoComplete="new-password"
+                  required
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#5B9CD8]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submittingPassword}
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <LockKeyhole className="h-4 w-4" aria-hidden="true" />
+                {submittingPassword ? 'Guardando contraseña…' : 'Crear contraseña e ingresar'}
+              </button>
+            </form>
+          )}
+
+          {paymentApproved && accountState === 'error' && payment && (
+            <button
+              type="button"
+              onClick={() => void consultarCuenta(payment.reserva_id)}
+              className="mt-6 inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Volver a consultar
+            </button>
+          )}
+
+          {paymentApproved && accountState === 'already-created' && (
+            <Link
+              href="/login"
+              className="mt-7 inline-flex rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB]"
+            >
+              Ir a iniciar sesión
+            </Link>
           )}
 
           {timedOut && waiting && (
