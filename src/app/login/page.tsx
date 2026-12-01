@@ -157,7 +157,7 @@ export default function LoginPage() {
       const role = profileData.role
 
       if (role === 'admin') {
-        router.replace('/admin/ramos')
+        router.replace('/admin')
       } else if (role === 'alumno') {
         router.replace('/alumno')
       } else if (role === 'docente') {

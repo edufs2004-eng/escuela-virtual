@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { getSupabaseClient } from '@/lib/supabase'
 import { BookOpen, Clock, Users, Plus, Trash2, ShieldAlert, LogOut, Pencil, Save, X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
+import OcupacionBloques from './OcupacionBloques'
 
 interface BloqueRamo {
   id: string
@@ -1071,6 +1072,8 @@ export default function AdminRamosPage() {
             </div>
           )}
         </section>
+
+        <OcupacionBloques />
 
       </main>
     </div>
