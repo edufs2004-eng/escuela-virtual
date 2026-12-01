@@ -262,20 +262,17 @@ order by r.created_at desc
 limit 10;
 ```
 
-### Fase 8 — Panel del alumno: "Mis clases" · Copilot
+### Fase 8 — Panel del alumno: horario semanal
 
-Conviene hacerlo **después de la primera prueba aprobada**: así ya existe un alumno de prueba con clases. Si quieres adelantarlo, la página puede programarse mostrando el estado vacío.
+La página `/alumno` mantiene la verificación de sesión y rol existente. `mi_horario()` devuelve las clases del usuario conectado, con día y horas ya separados de la etiqueta original.
 
-```text
-Lee AGENTS.md y docs/desarrollo/hoja-ruta-pagos-flow.md (Fase 8). Implementa SOLO la Fase 8. Plan antes de editar.
+- Encabezado con `full_name` del perfil, nivel y botón para cerrar sesión.
+- Calendario reutilizable en `src/app/alumno/CalendarioSemanal.tsx`: los siete días, clases por hora, marca el día actual según `America/Santiago` y muestra enlaces de Classroom cuando existen.
+- En escritorio se muestran siete columnas; en móvil, una lista por día. Los horarios no interpretables aparecen en “Otros horarios”.
+- Estado vacío: “Aún no tienes clases asignadas.” Los errores de carga permiten reintentar.
+- No incluir materiales, notas ni asistencia.
 
-1. src/app/login/page.tsx: cambio mínimo. Si el rol es 'alumno', router.replace('/alumno') en vez del mensaje "todavía no tiene una página". El rol 'docente' queda igual.
-2. Crear src/app/alumno/page.tsx (cliente, mismo patrón de verificación que src/app/admin/ramos/page.tsx): sin sesión → /login; leer el propio perfil y, si el rol no es 'alumno', mostrar un aviso y "Cerrar sesión".
-3. Cargar las clases con getSupabaseClient().rpc('mis_clases'): devuelve nivel, asignatura, horario y profesor, ya filtrados por el usuario conectado. Una tarjeta por ramo con asignatura, horario y nivel. Mostrar el profesor SOLO si no es null (regla del proyecto). Estado vacío: "Aún no tienes clases asignadas." Botón "Cerrar sesión".
-4. Ordenar por día y hora (la etiqueta tiene el formato "Lunes 09:00 - 10:30"; reutiliza la lógica de getTramoHorario).
-5. Solo esta vista: nada de materiales, notas ni asistencia.
-Criterios: el alumno de prueba ve sus cinco clases; otro alumno no ve clases ajenas; un admin que entra a /alumno no ve datos de alumnos; se ve bien en móvil y escritorio; npm run build sin errores. Informe y tabla de avance al terminar.
-```
+Criterios: el alumno ve solo las clases que devuelve `mi_horario()` para su sesión; aparecen los siete días y las cinco clases del alumno de prueba en los días y horas correctos; el enlace de Classroom solo aparece cuando existe; el diseño se adapta a móvil y escritorio; `npm run build` sin errores.
 
 ### Fase 9 — Paso a producción · A mano
 
@@ -313,5 +310,5 @@ Pendiente opcional: tarea programada diaria (Vercel Cron) que llame `expirar_res
 | 6 | Cuenta y contraseña del alumno | `src/lib/server/correo.ts`; `src/lib/server/plantillas-correo.ts`; `src/lib/server/pagos-flow.ts`; `src/app/api/matricula/reservas/[id]/cuenta/route.ts`; `src/app/matricula/resultado/` | Sí | Build y pruebas focalizadas OK; sandbox y Resend pendientes |
 | 6b | Mantenimiento de reservas, pagos y accesos | `src/app/api/cron/mantenimiento/route.ts`; `vercel.json` | Sí | Build OK; verificación de RPC y Storage pendiente |
 | 7 | Pruebas en sandbox | — | No | No |
-| 8 | Panel "Mis clases" | `src/app/login/page.tsx`; `src/app/alumno/page.tsx` | Sí | Build OK; consulta RLS y visualización con cuentas de prueba pendientes |
+| 8 | Panel "Mis clases" | `src/app/alumno/page.tsx`; `src/app/alumno/CalendarioSemanal.tsx` | Sí | Build OK; visualización y cuenta de prueba pendientes |
 | 9 | Producción | Paneles | No | No |

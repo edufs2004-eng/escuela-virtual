@@ -2,111 +2,88 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { BookOpen, Clock3, LogOut, ShieldAlert } from 'lucide-react'
+import { BookOpen, LogOut, ShieldAlert } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
-
-interface ClassItem {
-  nivel: string
-  asignatura: string
-  horario: string
-  profesor: string | null
-}
+import CalendarioSemanal, { type ClaseHorario } from './CalendarioSemanal'
 
 type AccessState = 'checking' | 'allowed' | 'forbidden' | 'error'
-
-const DAY_ORDER: Record<string, number> = {
-  lunes: 0,
-  martes: 1,
-  miercoles: 2,
-  jueves: 3,
-  viernes: 4,
-  sabado: 5,
-  domingo: 6,
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function parseClassItems(value: unknown): ClassItem[] {
+function esHoraValida(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
+}
+
+function parseHorarios(value: unknown): ClaseHorario[] {
   if (!Array.isArray(value)) {
-    throw new Error('La respuesta de mis_clases no es una lista.')
+    throw new Error('La respuesta de mi_horario no es una lista.')
   }
 
   return value.map((item) => {
     if (
       !isRecord(item)
+      || typeof item.bloque_id !== 'string'
       || typeof item.nivel !== 'string'
       || typeof item.asignatura !== 'string'
       || typeof item.horario !== 'string'
+      || (item.dia_numero !== null
+        && (typeof item.dia_numero !== 'number'
+          || !Number.isInteger(item.dia_numero)
+          || item.dia_numero < 1
+          || item.dia_numero > 7))
+      || (item.dia !== null && typeof item.dia !== 'string')
+      || (item.hora_inicio !== null && !esHoraValida(item.hora_inicio))
+      || (item.hora_fin !== null && !esHoraValida(item.hora_fin))
+      || (item.dia_numero !== null
+        && (!esHoraValida(item.hora_inicio) || !esHoraValida(item.hora_fin)))
       || (typeof item.profesor !== 'string' && item.profesor !== null)
+      || (typeof item.classroom_url !== 'string' && item.classroom_url !== null)
     ) {
-      throw new Error('La respuesta de mis_clases contiene una clase inválida.')
+      throw new Error('La respuesta de mi_horario contiene una clase inválida.')
     }
 
     return {
+      bloque_id: item.bloque_id,
       nivel: item.nivel,
       asignatura: item.asignatura,
       horario: item.horario,
+      dia_numero: item.dia_numero,
+      dia: item.dia,
+      hora_inicio: item.hora_inicio,
+      hora_fin: item.hora_fin,
       profesor: item.profesor,
+      classroom_url: typeof item.classroom_url === 'string'
+        ? item.classroom_url.trim() || null
+        : null,
     }
-  })
-}
-
-function getTramoHorario(etiqueta: string) {
-  const match = etiqueta.match(/^(.+?)\s+(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/)
-  if (!match) return null
-
-  const horaInicio = Number(match[2])
-  const minutoInicio = Number(match[3])
-  const horaTermino = Number(match[4])
-  const minutoTermino = Number(match[5])
-  if ([horaInicio, horaTermino].some((hora) => hora > 23)
-    || [minutoInicio, minutoTermino].some((minuto) => minuto > 59)) return null
-
-  const inicio = horaInicio * 60 + minutoInicio
-  const termino = horaTermino * 60 + minutoTermino
-  if (termino <= inicio) return null
-
-  const dia = match[1]
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLocaleLowerCase('es-CL')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-
-  return {
-    dia: DAY_ORDER[dia] ?? Number.MAX_SAFE_INTEGER,
-    inicio,
-  }
-}
-
-function sortClasses(classes: ClassItem[]): ClassItem[] {
-  return [...classes].sort((a, b) => {
-    const tramoA = getTramoHorario(a.horario)
-    const tramoB = getTramoHorario(b.horario)
-
-    if (!tramoA || !tramoB) {
-      return a.horario.localeCompare(b.horario, 'es-CL')
-    }
-
-    return tramoA.dia - tramoB.dia || tramoA.inicio - tramoB.inicio
   })
 }
 
 export default function AlumnoPage() {
   const router = useRouter()
   const [accessState, setAccessState] = useState<AccessState>('checking')
-  const [classes, setClasses] = useState<ClassItem[]>([])
+  const [classes, setClasses] = useState<ClaseHorario[]>([])
+  const [studentName, setStudentName] = useState('Alumno')
   const [classesLoading, setClassesLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
 
     const verifyStudentAndLoadClasses = async () => {
+      setAccessState('checking')
+      setClassesLoading(true)
+      setErrorMessage('')
+      setClasses([])
+      setStudentName('Alumno')
+      setLogoutError('')
+
       try {
         const supabase = getSupabaseClient()
         const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
@@ -133,7 +110,7 @@ export default function AlumnoPage() {
 
         const { data: profile, error: profileError } = await supabase
           .from('profiles')
-          .select('role')
+          .select('role, full_name')
           .eq('id', authData.user.id)
           .maybeSingle()
 
@@ -152,18 +129,23 @@ export default function AlumnoPage() {
         }
 
         if (cancelled) return
+        setStudentName(
+          typeof profile.full_name === 'string' && profile.full_name.trim()
+            ? profile.full_name.trim()
+            : 'Alumno',
+        )
         setAccessState('allowed')
 
-        const { data, error } = await supabase.rpc('mis_clases')
+        const { data, error } = await supabase.rpc('mi_horario')
         if (error) {
-          console.error('No se pudieron cargar las clases del alumno:', error)
+          console.error('No se pudo cargar el horario del alumno:', error)
           if (!cancelled) {
-            setErrorMessage('No se pudieron cargar tus clases. Intenta actualizar la página.')
+            setErrorMessage('No se pudo cargar tu horario. Inténtalo nuevamente.')
           }
           return
         }
 
-        const parsedClasses = sortClasses(parseClassItems(data))
+        const parsedClasses = parseHorarios(data)
         if (!cancelled) setClasses(parsedClasses)
       } catch (error) {
         console.error('Error inesperado al abrir el portal del alumno:', error)
@@ -181,7 +163,12 @@ export default function AlumnoPage() {
     return () => {
       cancelled = true
     }
-  }, [router])
+  }, [loadAttempt, router])
+
+  const retryLoading = () => setLoadAttempt((current) => current + 1)
+
+  const niveles = Array.from(new Set(classes.map((clase) => clase.nivel.trim()).filter(Boolean)))
+  const nivelLabel = niveles.length > 0 ? niveles.join(' · ') : 'Nivel aún no asignado'
 
   const handleLogout = async () => {
     setLoggingOut(true)
@@ -234,6 +221,15 @@ export default function AlumnoPage() {
               ? 'Esta cuenta no tiene acceso al portal del alumno.'
               : errorMessage}
           </p>
+          {accessState === 'error' && (
+            <button
+              type="button"
+              onClick={retryLoading}
+              className="mt-5 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB]"
+            >
+              Reintentar
+            </button>
+          )}
           {logoutError && <p role="alert" className="mt-4 text-sm text-red-700">{logoutError}</p>}
           <div className="mt-6">{logoutButton}</div>
         </section>
@@ -243,12 +239,13 @@ export default function AlumnoPage() {
 
   return (
     <main className="min-h-screen bg-[#EAF2F8] px-4 py-8 text-[#1A2C42] sm:px-6 sm:py-12">
-      <div className="mx-auto max-w-5xl">
+      <div className="mx-auto max-w-screen-2xl">
         <header className="mb-8 flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-8">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#4B8ECB]">Portal del alumno</p>
-            <h1 className="mt-2 text-3xl font-extrabold sm:text-4xl">Mis clases</h1>
-            <p className="mt-2 text-sm text-slate-600">Consulta tus ramos y horarios asignados.</p>
+            <h1 className="mt-2 break-words text-3xl font-extrabold sm:text-4xl">Hola, {studentName}</h1>
+            <p className="mt-2 text-sm font-semibold text-slate-700">Nivel: {nivelLabel}</p>
+            <p className="mt-2 text-sm text-slate-600">Mis clases y horarios asignados.</p>
           </div>
           {logoutButton}
         </header>
@@ -265,7 +262,14 @@ export default function AlumnoPage() {
           </div>
         ) : errorMessage ? (
           <div role="alert" className="rounded-2xl border border-red-200 bg-white p-6 text-sm text-red-700 shadow-sm">
-            {errorMessage}
+            <p>{errorMessage}</p>
+            <button
+              type="button"
+              onClick={retryLoading}
+              className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB]"
+            >
+              Reintentar
+            </button>
           </div>
         ) : classes.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
@@ -273,31 +277,7 @@ export default function AlumnoPage() {
             <p className="mt-4 text-base font-semibold">Aún no tienes clases asignadas.</p>
           </div>
         ) : (
-          <section aria-label="Clases asignadas" className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {classes.map((classItem, index) => (
-              <article
-                key={`${classItem.asignatura}-${classItem.horario}-${index}`}
-                className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#5B9CD8]/10 text-[#4B8ECB]">
-                    <BookOpen className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="break-words text-lg font-bold">{classItem.asignatura}</h2>
-                    <p className="mt-1 text-sm text-slate-600">{classItem.nivel}</p>
-                  </div>
-                </div>
-                <div className="mt-5 flex items-start gap-2 text-sm text-slate-700">
-                  <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-[#4B8ECB]" aria-hidden="true" />
-                  <span>{classItem.horario}</span>
-                </div>
-                {classItem.profesor !== null && (
-                  <p className="mt-3 text-sm text-slate-600">Profesor: {classItem.profesor}</p>
-                )}
-              </article>
-            ))}
-          </section>
+          <CalendarioSemanal clases={classes} />
         )}
       </div>
     </main>
