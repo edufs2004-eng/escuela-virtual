@@ -40,7 +40,7 @@ export const REDES_SOCIALES: { id: RedSocialId; nombre: string; url: string }[] 
 ]
 
 /** Enlace oficial de WhatsApp, por ejemplo 'https://wa.me/56912345678'. Vacío = botón deshabilitado. */
-export const WHATSAPP_URL: string = ''
+export const WHATSAPP_URL: string = 'https://wa.me/56955145964'
 
 /** Pestañas del menú, en el orden pedido por la dirección. */
 export const ENLACES_MENU = [

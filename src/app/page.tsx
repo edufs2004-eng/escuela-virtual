@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import logoHorizontal from '@/assets/Logo_2.webp'
 import HeroFraseVideo from '@/components/inicio/HeroFraseVideo'
+import FormularioContacto from '@/components/inicio/FormularioContacto'
 import BotonesRedes from '@/components/sitio/BotonesRedes'
 import Encabezado from '@/components/sitio/Encabezado'
 import PieDePagina from '@/components/sitio/PieDePagina'
@@ -62,28 +63,10 @@ const ARANCELES = [
   { nivel: '5° básico a IV medio', matricula: '$95.000', arancel: '$750.000' },
 ]
 
-const NIVELES = [
-  '1° Básico',
-  '2° Básico',
-  '3° Básico',
-  '4° Básico',
-  '5° Básico',
-  '6° Básico',
-  '7° Básico',
-  '8° Básico',
-  'I Medio',
-  'II Medio',
-  'III Medio',
-  'IV Medio',
-]
-
 const claseCuadro =
   'space-y-5 rounded-2xl border border-slate-200/80 bg-white p-8 shadow-xs transition-shadow duration-300 hover:shadow-xl sm:p-10'
 const claseTextoCuadro = 'space-y-4 text-sm leading-relaxed text-[var(--brand-subtext)] sm:text-base'
 const claseItemPlan = 'rounded-2xl border border-[#5B9CD8]/30 bg-[#EAF2F8] p-5'
-const claseCampo =
-  'w-full bg-[#EAF2F8] border border-slate-300 rounded-xl p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#5B9CD8] transition-all'
-
 export default function Home() {
 
   return (
@@ -657,49 +640,7 @@ export default function Home() {
 
           <BotonesRedes />
 
-          <form className="bg-white text-[#1A2C42] p-8 rounded-3xl shadow-xl text-left space-y-5 border border-slate-200">
-            <div className="grid md:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-xs font-bold text-[#1A2C42] mb-1.5">Nombre del Apoderado</label>
-                <input type="text" className={claseCampo} placeholder="Ej. Constanza Silva" required />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#1A2C42] mb-1.5">Correo Electrónico</label>
-                <input type="email" className={claseCampo} placeholder="ejemplo@correo.cl" required />
-              </div>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-xs font-bold text-[#1A2C42] mb-1.5">Teléfono de Contacto</label>
-                <input type="tel" className={claseCampo} placeholder="+56 9 1234 5678" />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#1A2C42] mb-1.5">Nivel Educativo de Interés</label>
-                <select className={claseCampo}>
-                  {NIVELES.map((nivel) => (
-                    <option key={nivel}>{nivel}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-[#1A2C42] mb-1.5">Mensaje o Consulta Especial</label>
-              <textarea
-                rows={4}
-                className={claseCampo}
-                placeholder="Cuéntanos si requieres nivelación, apoyo psicopedagógico o consultas de horarios..."
-              ></textarea>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full bg-[#5B9CD8] hover:bg-[#4B8ECB] text-white font-bold py-3.5 rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 text-base cursor-pointer"
-            >
-              Enviar Consulta
-            </button>
-          </form>
+          <FormularioContacto />
         </div>
       </section>
 

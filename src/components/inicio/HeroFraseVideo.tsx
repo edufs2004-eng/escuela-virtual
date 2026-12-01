@@ -20,10 +20,18 @@ export default function HeroFraseVideo({ frase, video }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [modo, setModo] = useState<'espera' | 'grande' | 'mini'>('espera')
   const [silenciado, setSilenciado] = useState(true)
+  const inicioAutomaticoPendiente = useRef(false)
   const src = video?.src ?? null
 
   useEffect(() => {
     if (!src) return
+    inicioAutomaticoPendiente.current = false
+    const elementoInicial = videoRef.current
+    if (elementoInicial) {
+      elementoInicial.pause()
+      elementoInicial.currentTime = 0
+      elementoInicial.load()
+    }
     const temporizador = window.setTimeout(() => {
       // Si el sistema del visitante pide reducir el movimiento, no se reproduce solo.
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -33,6 +41,7 @@ export default function HeroFraseVideo({ frase, video }: Props) {
 
       const elemento = videoRef.current
       if (!elemento) return
+      inicioAutomaticoPendiente.current = true
       elemento.muted = true
       setSilenciado(true)
       setModo('grande')
@@ -51,18 +60,28 @@ export default function HeroFraseVideo({ frase, video }: Props) {
   const reproducir = () => {
     const elemento = videoRef.current
     if (!elemento) return
+    elemento.pause()
     elemento.currentTime = 0
     elemento.muted = false
     setSilenciado(false)
     setModo('grande')
-    elemento.play().catch(() => {
-      elemento.muted = true
-      setSilenciado(true)
-      elemento.play().catch(() => setModo('mini'))
-    })
+    const iniciarDesdeCero = () => {
+      elemento.currentTime = 0
+      elemento.play().catch(() => {
+        elemento.muted = true
+        setSilenciado(true)
+        elemento.play().catch(() => setModo('mini'))
+      })
+    }
+    if (elemento.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      iniciarDesdeCero()
+    } else {
+      elemento.addEventListener('canplay', iniciarDesdeCero, { once: true })
+    }
   }
 
   const cerrar = () => {
+    inicioAutomaticoPendiente.current = false
     videoRef.current?.pause()
     setModo('mini')
   }
@@ -98,8 +117,28 @@ export default function HeroFraseVideo({ frase, video }: Props) {
           src={video.src}
           poster={video.poster ?? undefined}
           playsInline
-          preload="metadata"
-          onEnded={() => setModo('mini')}
+          preload="auto"
+          muted={silenciado}
+          onLoadedMetadata={(event) => {
+            if (event.currentTarget.currentTime > 0.25) {
+              event.currentTarget.currentTime = 0
+            }
+          }}
+          onLoadedData={(event) => {
+            if (event.currentTarget.currentTime > 0.25) {
+              event.currentTarget.currentTime = 0
+            }
+          }}
+          onCanPlay={(event) => {
+            if (!inicioAutomaticoPendiente.current) return
+            event.currentTarget.currentTime = 0
+            event.currentTarget.play().catch(() => setModo('mini'))
+            inicioAutomaticoPendiente.current = false
+          }}
+          onEnded={() => {
+            inicioAutomaticoPendiente.current = false
+            setModo('mini')
+          }}
           aria-label="Video de presentación del Colegio Virtual Esencia"
           className={`aspect-[9/16] w-full rounded-2xl bg-[#1A2C42] object-contain shadow-2xl ring-2 ring-white/60 ${
             grande ? 'animate-video-entrada' : ''

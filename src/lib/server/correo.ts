@@ -11,6 +11,7 @@ interface CorreoOptions {
   html: string
   text: string
   attachments?: AdjuntoCorreo[]
+  replyTo?: string
 }
 
 function esRegistro(value: unknown): value is Record<string, unknown> {
@@ -42,21 +43,21 @@ async function errorRespuesta(response: Response): Promise<Error> {
   return new Error(`Resend ${response.status} ${name}: ${message}`.slice(0, 300))
 }
 
-export async function enviarCorreo({ to, subject, html, text, attachments }: CorreoOptions): Promise<void> {
+export async function enviarCorreo({ to, subject, html, text, attachments, replyTo }: CorreoOptions): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY?.trim()
   const from = process.env.EMAIL_FROM?.trim()
   if (!apiKey || !from) {
     throw new Error('Falta configurar el servicio de correo.')
   }
   // Opcional: dirección que recibe las respuestas de las familias (por ejemplo, la de administración).
-  const replyTo = process.env.EMAIL_REPLY_TO?.trim()
+  const replyToConfigured = replyTo?.trim() || process.env.EMAIL_REPLY_TO?.trim()
   const payload = JSON.stringify({
     from,
     to,
     subject,
     html,
     text,
-    ...(replyTo ? { reply_to: replyTo } : {}),
+    ...(replyToConfigured ? { reply_to: replyToConfigured } : {}),
     ...(attachments && attachments.length > 0
       ? {
           attachments: attachments.map((adjunto) => ({
