@@ -1,8 +1,10 @@
 import { after } from 'next/server'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
-import { correoContrasenaCreada } from '@/lib/server/plantillas-correo'
+import { correoBienvenida, correoContrasenaCreada } from '@/lib/server/plantillas-correo'
 import { enviarCorreo } from '@/lib/server/correo'
+import { obtenerDatosDocumentos } from '@/lib/server/datos-documentos'
+import { CORREO_ADMINISTRACION } from '@/config/legal'
 import {
   esUuid,
   getReservaCookieName,
@@ -373,6 +375,47 @@ export async function POST(request: Request, context: RouteContext) {
       })
     } catch (error) {
       console.error('correo_contrasena_creada_fallo', {
+        reservaId: id,
+        motivo: motivoCorreo(error),
+      })
+    }
+
+    // Correo de bienvenida oficial al apoderado, con el horario y la
+    // confirmación de los datos para devoluciones.
+    try {
+      after(async () => {
+        try {
+          const documentos = await obtenerDatosDocumentos(supabase, id)
+          if (!documentos) {
+            console.error('correo_bienvenida_sin_datos', { reservaId: id })
+            return
+          }
+          const email = correoBienvenida({
+            apoderadoNombre: documentos.apoderado.nombre,
+            estudianteNombre: documentos.estudiante.nombre,
+            nivel: documentos.nivel,
+            estudianteEmail: documentos.estudiante.email,
+            arancel: documentos.arancelClp,
+            clases: documentos.clases,
+            retracto: documentos.retracto,
+            correoContacto: CORREO_ADMINISTRACION,
+            urlLogin: obtenerUrlLogin(),
+          })
+          await enviarCorreo({
+            to: documentos.apoderado.email,
+            subject: email.subject,
+            html: email.html,
+            text: email.text,
+          })
+        } catch (error) {
+          console.error('correo_bienvenida_fallo', {
+            reservaId: id,
+            motivo: motivoCorreo(error),
+          })
+        }
+      })
+    } catch (error) {
+      console.error('correo_bienvenida_fallo', {
         reservaId: id,
         motivo: motivoCorreo(error),
       })

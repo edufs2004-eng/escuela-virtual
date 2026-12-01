@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
+import TerminosModal from '@/components/legal/TerminosModal'
 
 interface DisponibilidadHorario {
   nivel: string
@@ -311,6 +312,7 @@ export default function MatriculaPage() {
   const [catalogosError, setCatalogosError] = useState<string | null>(null)
   const [ficha, setFicha] = useState<FichaMatricula>({ ...FICHA_VACIA })
   const [fichaModificada, setFichaModificada] = useState(false)
+  const [terminosAbierto, setTerminosAbierto] = useState(false)
   const [resumen, setResumen] = useState<ResumenMatricula | null>(null)
   const [resumenLoading, setResumenLoading] = useState(false)
   const [resumenError, setResumenError] = useState<string | null>(null)
@@ -766,7 +768,7 @@ export default function MatriculaPage() {
   if (camposFichaPendientes.length > 0) {
     motivosBloqueoPago.push(`Completa estos campos: ${camposFichaPendientes.join(', ')}.`)
   }
-  if (!ficha.consentimiento) motivosBloqueoPago.push('Marca la autorización de uso de datos.')
+  if (!ficha.consentimiento) motivosBloqueoPago.push('Acepta los Términos y Condiciones.')
   if (fichaModificada) motivosBloqueoPago.push('Guarda la ficha después de completar o cambiar los datos.')
   if (resumenLoading) motivosBloqueoPago.push('Espera a que termine la validación de la ficha.')
   else if (!resumen) motivosBloqueoPago.push('No se pudo verificar la ficha de matrícula.')
@@ -1737,12 +1739,34 @@ export default function MatriculaPage() {
                           className="mt-1 h-4 w-4"
                         />
                         <span>
-                          Autorizo a Colegio Virtual Esencia a usar estos datos y documentos solo para gestionar la matrícula y la cuenta del estudiante.{' '}
-                          <Link href="/privacidad" className="font-semibold text-[#4B8ECB] underline">
-                            Aviso de privacidad
-                          </Link>
+                          He leído y acepto los{' '}
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.preventDefault()
+                              setTerminosAbierto(true)
+                            }}
+                            className="font-semibold text-[#4B8ECB] underline"
+                          >
+                            Términos y Condiciones
+                          </button>{' '}
+                          y autorizo a Colegio Virtual Esencia a usar estos datos y documentos solo para gestionar la matrícula y la cuenta del estudiante.
                         </span>
                       </label>
+                      <TerminosModal
+                        abierto={terminosAbierto}
+                        onCerrar={() => setTerminosAbierto(false)}
+                        onAceptar={
+                          fichaSoloLectura || guardandoFicha
+                            ? undefined
+                            : () => {
+                                setFicha((actual) => ({ ...actual, consentimiento: true }))
+                                setFichaModificada(true)
+                                setMensajeFicha(null)
+                                setErrorFicha(null)
+                              }
+                        }
+                      />
                       {errorFicha?.campo === 'consentimiento' && (
                         <p id="consentimiento-error" className="mt-2 text-xs font-medium text-[#9F3030]">
                           {errorFicha.mensaje}

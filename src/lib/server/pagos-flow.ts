@@ -1,10 +1,12 @@
 import 'server-only'
 import { after } from 'next/server'
 import { obtenerEstadoPago } from '@/lib/server/flow'
-import { enviarCorreo } from '@/lib/server/correo'
+import { enviarCorreo, type AdjuntoCorreo } from '@/lib/server/correo'
 import { esUuid } from '@/lib/server/matricula-reservas'
 import { getSupabaseAdminClient } from '@/lib/supabase-admin'
-import { correoBienvenidaApoderado } from '@/lib/server/plantillas-correo'
+import { correoPagoConfirmado } from '@/lib/server/plantillas-correo'
+import { datosContrato, obtenerDatosDocumentos } from '@/lib/server/datos-documentos'
+import { generarContratoPdf, nombreArchivoContrato } from '@/lib/server/contrato-pdf'
 
 interface FlowPaymentStatus {
   commerceOrder: string
@@ -83,18 +85,6 @@ async function registrarResultadoEnvio(
   } catch {
     registrarFalloAcceso(evento, reservaId)
   }
-}
-
-function crearUrlLogin() {
-  const configuredBaseUrl = process.env.APP_BASE_URL
-  if (!configuredBaseUrl) throw new Error('Falta configurar APP_BASE_URL.')
-
-  const appBaseUrl = new URL(configuredBaseUrl)
-  if (!['http:', 'https:'].includes(appBaseUrl.protocol)) {
-    throw new Error('APP_BASE_URL debe usar HTTP o HTTPS.')
-  }
-
-  return new URL('/login', appBaseUrl).toString()
 }
 
 function parseFlowStatus(value: unknown): FlowPaymentStatus {
@@ -270,21 +260,53 @@ export async function procesarAccesoAlumno(reservaId: string): Promise<void> {
   }
 
   try {
-    const email = correoBienvenidaApoderado({
-      apoderadoNombre: guardian.apoderado_nombre,
-      estudianteNombre: account.estudiante_nombre,
-      nivel: reservation.nivel,
-      estudianteEmail: account.estudiante_email,
-      urlLogin: crearUrlLogin(),
-    })
+    const estudianteNombre = account.estudiante_nombre
+    const estudianteEmail = account.estudiante_email
 
     after(async () => {
       try {
+        // Contrato PDF con los datos de la matrícula. Si algo falla, el correo
+        // de pago confirmado sale igual (sin adjunto) y queda registrado.
+        const adjuntos: AdjuntoCorreo[] = []
+        const documentos = await obtenerDatosDocumentos(supabase, reservaId)
+        const contrato = documentos ? datosContrato(documentos) : null
+        if (contrato) {
+          try {
+            adjuntos.push({
+              filename: nombreArchivoContrato(contrato),
+              content: generarContratoPdf(contrato),
+            })
+          } catch (error) {
+            console.error('contrato_pdf_fallo', {
+              reservaId,
+              motivo: error instanceof Error ? error.name : 'desconocido',
+            })
+          }
+        } else {
+          console.error('contrato_pdf_sin_datos', { reservaId })
+        }
+
+        const email = correoPagoConfirmado({
+          apoderadoNombre: guardian.apoderado_nombre,
+          estudianteNombre,
+          nivel: reservation.nivel,
+          estudianteEmail,
+          pago: documentos?.pago
+            ? {
+                monto: documentos.pago.monto,
+                flowOrder: documentos.pago.flowOrder,
+                fecha: documentos.pago.pagadoEn,
+              }
+            : null,
+          conContrato: adjuntos.length > 0,
+        })
+
         await enviarCorreo({
           to: guardian.apoderado_email,
           subject: email.subject,
           html: email.html,
           text: email.text,
+          attachments: adjuntos,
         })
         await registrarResultadoEnvio(supabase, reservaId, true)
       } catch (error) {
@@ -299,7 +321,7 @@ export async function procesarAccesoAlumno(reservaId: string): Promise<void> {
     await registrarResultadoEnvio(supabase, reservaId, false)
     console.error('correo_acceso_fallo', {
       reservaId,
-      motivo: 'No se pudo programar el correo de bienvenida.',
+      motivo: 'No se pudo programar el correo de pago confirmado.',
     })
     return
   }

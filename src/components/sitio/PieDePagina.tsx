@@ -13,6 +13,9 @@ export default function PieDePagina() {
         <Link href="/nosotros" className="transition-colors hover:text-white">
           Misión, visión y equipo
         </Link>
+        <Link href="/terminos-y-condiciones" className="transition-colors hover:text-white">
+          Términos y Condiciones
+        </Link>
       </nav>
       <p>© 2027 Colegio Virtual Esencia. Todos los derechos reservados.</p>
     </footer>

@@ -14,7 +14,7 @@ async function importarModuloServidor(path) {
   return import(dataUrl)
 }
 
-const [{ enviarCorreo }, { correoBienvenidaApoderado, correoContrasenaCreada }] =
+const [{ enviarCorreo }, { correoPagoConfirmado, correoBienvenida, correoContrasenaCreada, esPrimerCiclo }] =
   await Promise.all([
     importarModuloServidor('./correo.ts'),
     importarModuloServidor('./plantillas-correo.ts'),
@@ -57,6 +57,32 @@ test('retries one network failure', async () => {
     assert.equal(attempts, 2)
   } finally {
     globalThis.fetch = originalFetch
+    restoreEnvironment()
+  }
+})
+
+test('sends attachments as base64 and the optional reply-to address', async () => {
+  const restoreEnvironment = saveMailEnvironment()
+  const previousReplyTo = process.env.EMAIL_REPLY_TO
+  process.env.EMAIL_REPLY_TO = 'administracion@example.test'
+  const originalFetch = globalThis.fetch
+  let body = null
+  globalThis.fetch = async (_url, init) => {
+    body = JSON.parse(init.body)
+    return new Response(null, { status: 200 })
+  }
+
+  try {
+    await enviarCorreo({
+      ...mailOptions,
+      attachments: [{ filename: 'contrato.pdf', content: new Uint8Array([0x25, 0x50, 0x44, 0x46]) }],
+    })
+    assert.equal(body.reply_to, 'administracion@example.test')
+    assert.deepEqual(body.attachments, [{ filename: 'contrato.pdf', content: 'JVBERg==' }])
+  } finally {
+    globalThis.fetch = originalFetch
+    if (previousReplyTo === undefined) delete process.env.EMAIL_REPLY_TO
+    else process.env.EMAIL_REPLY_TO = previousReplyTo
     restoreEnvironment()
   }
 })
@@ -108,20 +134,53 @@ test('includes a bounded Resend error message for non-retryable responses', asyn
   }
 })
 
-test('escapes names and login URL in the guardian welcome email', () => {
-  const email = correoBienvenidaApoderado({
+test('escapes names in the payment confirmation email and mentions the contract', () => {
+  const email = correoPagoConfirmado({
     apoderadoNombre: '<b>Apoderado</b>',
     estudianteNombre: '<script>Estudiante</script>',
     nivel: '1.º Medio',
     estudianteEmail: 'alumno@example.test',
-    urlLogin: 'https://escuela.example/login?a=1&b=2',
+    pago: { monto: 95000, flowOrder: '12049379', fecha: new Date('2026-12-01T14:30:00Z') },
+    conContrato: true,
   })
 
-  assert.equal(email.subject, 'Matrícula confirmada – Colegio Virtual Esencia')
+  assert.match(email.subject, /^Pago confirmado: matrícula 2027 de /)
   assert.match(email.html, /&lt;b&gt;Apoderado&lt;\/b&gt;/)
   assert.match(email.html, /&lt;script&gt;Estudiante&lt;\/script&gt;/)
-  assert.match(email.html, /href="https:\/\/escuela\.example\/login\?a=1&amp;b=2"/)
+  assert.doesNotMatch(email.html, /<script>/)
+  assert.match(email.html, /\$95\.000/)
+  assert.match(email.html, /Contrato de Prestación de Servicios Educativos/)
   assert.match(email.text, /<b>Apoderado<\/b>/)
+})
+
+test('welcome email picks the version by level and confirms the refund data', () => {
+  const base = {
+    apoderadoNombre: 'Ana',
+    estudianteNombre: '<i>Tomás</i>',
+    estudianteEmail: 'alumno@example.test',
+    arancel: 600000,
+    clases: [{ asignatura: 'Matemáticas', horario: 'Lunes 09:00 - 09:45' }],
+    retracto: {
+      banco: 'BancoEstado', tipoCuenta: 'vista', numeroCuenta: '12345678',
+      titularNombre: 'Ana Pérez', titularRut: '11111111-1', correo: 'ana@example.test',
+    },
+    correoContacto: 'administracion@example.test',
+    urlLogin: 'https://escuela.example/login?a=1&b=2',
+  }
+  const basica = correoBienvenida({ ...base, nivel: '2.º Básico' })
+  assert.match(basica.html, /bloque horario de mañana/)
+  assert.match(basica.html, /\$600\.000/)
+  assert.match(basica.html, /11\.111\.111-1/)
+  assert.match(basica.html, /Cuenta vista/)
+  assert.match(basica.html, /&lt;i&gt;Tomás&lt;\/i&gt;/)
+  assert.match(basica.html, /href="https:\/\/escuela\.example\/login\?a=1&amp;b=2"/)
+
+  const media = correoBienvenida({ ...base, nivel: '1.º Medio', arancel: 750000 })
+  assert.match(media.html, /reforzamiento PAES/)
+  assert.match(media.html, /\$750\.000/)
+  assert.equal(esPrimerCiclo('4.º Básico'), true)
+  assert.equal(esPrimerCiclo('5.º Básico'), false)
+  assert.equal(esPrimerCiclo('1.º Medio'), false)
 })
 
 test('escapes the student name and includes the login details', () => {
