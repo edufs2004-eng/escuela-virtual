@@ -14,7 +14,7 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react'
-import logoTexto from '@/assets/Logo_2.webp'
+import logoHorizontal from '@/assets/Logo_2.webp'
 import HeroFraseVideo from '@/components/inicio/HeroFraseVideo'
 import BotonesRedes from '@/components/sitio/BotonesRedes'
 import Encabezado from '@/components/sitio/Encabezado'
@@ -299,7 +299,7 @@ export default function Home() {
             <div className="mt-8 flex justify-center">
               <div className="rounded-2xl bg-white px-6 py-3 shadow-lg">
                 <Image
-                  src={logoTexto}
+                  src={logoHorizontal}
                   alt="Esencia, Colegio Virtual: Tu camino, guiado por nuestra experiencia"
                   className="h-14 w-auto sm:h-16"
                 />
@@ -542,7 +542,8 @@ export default function Home() {
             </ul>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="space-y-4 lg:sticky lg:top-28 lg:col-span-2">
+            <h3 className="text-xl font-bold text-[#1A2C42] sm:text-2xl">Mensaje de la directora</h3>
             {VIDEO_DIRECTORA ? (
               <video
                 controls
@@ -550,8 +551,8 @@ export default function Home() {
                 preload="metadata"
                 src={VIDEO_DIRECTORA.src}
                 poster={VIDEO_DIRECTORA.poster ?? undefined}
-                aria-label="Video de la directora"
-                className="aspect-video w-full rounded-3xl bg-[#1A2C42] shadow-xl"
+                aria-label="Mensaje de la directora"
+                className="aspect-[9/16] max-h-[75vh] w-full rounded-3xl bg-[#1A2C42] object-contain shadow-xl"
               />
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-[#5B9CD8]/40 bg-[#EAF2F8] text-center text-[var(--brand-subtext)]">

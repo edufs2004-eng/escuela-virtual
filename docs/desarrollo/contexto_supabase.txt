@@ -356,7 +356,6 @@ CREATE TABLE public.enlaces_clase (
 | `created_at` | `timestamptz` |  |
 | `activacion_iniciada_at` | `timestamptz` |  Nullable |
 | `cuenta_activada_at` | `timestamptz` |  Nullable |
-
 ## Table `enlaces_clase`
 
 ### Columns

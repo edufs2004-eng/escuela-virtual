@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { BookOpen, LogOut, ShieldAlert } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
@@ -241,11 +242,21 @@ export default function AlumnoPage() {
     <main className="min-h-screen bg-[#EAF2F8] px-4 py-8 text-[#1A2C42] sm:px-6 sm:py-12">
       <div className="mx-auto max-w-screen-2xl">
         <header className="mb-8 flex flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center sm:justify-between sm:p-8">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#4B8ECB]">Portal del alumno</p>
-            <h1 className="mt-2 break-words text-3xl font-extrabold sm:text-4xl">Hola, {studentName}</h1>
-            <p className="mt-2 text-sm font-semibold text-slate-700">Nivel: {nivelLabel}</p>
-            <p className="mt-2 text-sm text-slate-600">Mis clases y horarios asignados.</p>
+          <div className="flex items-center gap-4">
+            <Image
+              src="/images/esencia-logo-panel.png"
+              alt="Colegio Virtual Esencia"
+              width={192}
+              height={128}
+              priority
+              className="h-14 w-auto shrink-0 object-contain"
+            />
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#4B8ECB]">Portal del alumno</p>
+              <h1 className="mt-2 break-words text-3xl font-extrabold sm:text-4xl">Hola, {studentName}</h1>
+              <p className="mt-2 text-sm font-semibold text-slate-700">Nivel: {nivelLabel}</p>
+              <p className="mt-2 text-sm text-slate-600">Mis clases y horarios asignados.</p>
+            </div>
           </div>
           {logoutButton}
         </header>

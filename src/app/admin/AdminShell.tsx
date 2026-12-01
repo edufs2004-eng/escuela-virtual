@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
+import Image from 'next/image'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
@@ -146,9 +147,19 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       <header className="border-b border-slate-200 bg-white shadow-sm">
         <div className="mx-auto max-w-screen-2xl px-4 pt-4 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h1 className="text-lg font-extrabold sm:text-xl">
-              Panel de administración · Colegio Virtual Esencia
-            </h1>
+            <div className="flex items-center gap-3">
+              <Image
+                src="/images/esencia-logo-panel.png"
+                alt="Colegio Virtual Esencia"
+                width={192}
+                height={128}
+                priority
+                className="h-14 w-auto object-contain"
+              />
+              <h1 className="text-lg font-extrabold sm:text-xl">
+                Panel de administración · Colegio Virtual Esencia
+              </h1>
+            </div>
             <button
               type="button"
               onClick={handleLogout}

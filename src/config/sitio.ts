@@ -18,10 +18,13 @@ export const VIDEO_INICIO: VideoSitio | null = {
 }
 
 /** Video de la directora (recuadro derecho de "Plan académico"). null = recuadro "Próximamente". */
-export const VIDEO_DIRECTORA: VideoSitio | null = null
+export const VIDEO_DIRECTORA: VideoSitio | null = {
+  src: '/videos/esencia-directora.mp4',
+  poster: null,
+}
 
 /** Foto de Lila Castro recibiendo su título, dentro de public/ (ej. '/images/lila-castro-titulo.jpg'). null = recuadro "pendiente". */
-export const FOTO_LILA_CASTRO: string | null = null
+export const FOTO_LILA_CASTRO: string | null = '/images/lila-castro-titulo.jpg'
 
 /** Años de nacimiento y defunción de Lila Castro, por ejemplo '1930–2015'. Vacío = no se muestran. */
 export const LILA_CASTRO_ANIOS: string = ''
