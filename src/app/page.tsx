@@ -528,14 +528,14 @@ export default function Home() {
           <div className="space-y-4 lg:sticky lg:top-28 lg:col-span-2">
             <h3 className="text-xl font-bold text-[#1A2C42] sm:text-2xl">Mensaje de la directora</h3>
             {VIDEO_DIRECTORA ? (
-              <video
-                controls
-                playsInline
-                preload="metadata"
-                src={VIDEO_DIRECTORA.src}
-                poster={VIDEO_DIRECTORA.poster ?? undefined}
-                aria-label="Mensaje de la directora"
-                className="aspect-[9/16] max-h-[75vh] w-full rounded-3xl bg-[#1A2C42] object-contain shadow-xl"
+              <iframe
+                src={VIDEO_DIRECTORA}
+                title="Mensaje de la directora"
+                loading="lazy"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                className="aspect-[9/16] max-h-[75vh] w-full rounded-3xl bg-[#1A2C42] shadow-xl"
               />
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-[#5B9CD8]/40 bg-[#EAF2F8] text-center text-[var(--brand-subtext)]">

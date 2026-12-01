@@ -17,11 +17,9 @@ export const VIDEO_INICIO: VideoSitio | null = {
   poster: null,
 }
 
-/** Video de la directora (recuadro derecho de "Plan académico"). null = recuadro "Próximamente". */
-export const VIDEO_DIRECTORA: VideoSitio | null = {
-  src: '/videos/esencia-directora.mp4',
-  poster: null,
-}
+/** URL del video de YouTube de la directora (recuadro derecho de "Plan académico"). */
+export const VIDEO_DIRECTORA: string | null =
+  'https://www.youtube-nocookie.com/embed/DHQTq3pbfZA'
 
 /** Foto de Lila Castro recibiendo su título, dentro de public/ (ej. '/images/lila-castro-titulo.jpg'). null = recuadro "pendiente". */
 export const FOTO_LILA_CASTRO: string | null = '/images/lila-castro-titulo.jpg'
