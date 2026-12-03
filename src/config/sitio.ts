@@ -32,8 +32,8 @@ export type RedSocialId = 'instagram' | 'facebook' | 'tiktok' | 'youtube'
 /** Redes sociales. URL vacía = botón deshabilitado "Próximamente". */
 export const REDES_SOCIALES: { id: RedSocialId; nombre: string; url: string }[] = [
   { id: 'instagram', nombre: 'Instagram', url: 'https://www.instagram.com/colegio_virtual_esencia/' },
-  { id: 'facebook', nombre: 'Facebook', url: '' },
-  { id: 'tiktok', nombre: 'TikTok', url: '' },
+  { id: 'facebook', nombre: 'Facebook', url: 'https://www.facebook.com/profile.php?id=61596726406579' },
+  { id: 'tiktok', nombre: 'TikTok', url: 'https://www.tiktok.com/@colegio.virtual.e?lang=es' },
   { id: 'youtube', nombre: 'YouTube', url: 'https://www.youtube.com/@esenciacv' },
 ]
 
