@@ -4,16 +4,26 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import Link from 'next/link'
 import {
   ArrowLeft,
-  BookOpenCheck,
+  Camera,
   CheckCircle2,
   Clock3,
   FileText,
+  LockKeyhole,
   RefreshCw,
-  ShieldAlert,
   X,
 } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
 import TerminosModal from '@/components/legal/TerminosModal'
+import PasosMatricula from '@/components/matricula/PasosMatricula'
+import RelojReserva from '@/components/matricula/RelojReserva'
+import {
+  ANIO_ESCOLAR_MATRICULA,
+  evaluarEdad,
+  gradoDesdeNivel,
+  nivelesSugeridos,
+  MINUTOS_RESERVA,
+  ordenarNiveles,
+} from '@/lib/matricula/reglas-matricula'
 
 interface DisponibilidadHorario {
   nivel: string
@@ -38,6 +48,7 @@ interface OpcionHorario {
 const subjects = ['Matemáticas', 'Lenguaje', 'Inglés', 'Ciencias', 'Historia']
 const FLOW_STORAGE_KEY = 'escencia-matricula-flow'
 const PENDING_STORAGE_KEY = 'escencia-matricula-pending'
+const DRAFT_STORAGE_KEY = 'escencia-matricula-draft'
 
 interface ReservaActiva {
   id: string
@@ -50,6 +61,12 @@ interface SolicitudPendiente {
   nivel: string
   selecciones: Record<string, string>
   claveIdempotencia: string
+}
+
+interface BorradorFicha {
+  reserva_id: string
+  ficha: FichaMatricula
+  fecha_nacimiento: string
 }
 
 interface TipoDocumentoMatricula {
@@ -72,20 +89,6 @@ interface ArancelNivel {
   nivel: string
   matricula_clp: number
   arancel_clp: number
-}
-
-type GrupoArancelId = 'basica_inicial' | 'basica_superior' | 'media'
-
-interface ValorArancelGrupo {
-  matricula_clp: number
-  arancel_clp: number
-  niveles: string[]
-}
-
-interface ArancelPorGrupo {
-  id: GrupoArancelId
-  nombre: string
-  valores: ValorArancelGrupo[]
 }
 
 interface FichaMatricula {
@@ -163,6 +166,43 @@ function parseFicha(value: unknown): FichaMatricula {
   return ficha
 }
 
+function parseBorradorFicha(value: unknown, reservaId: string): BorradorFicha | null {
+  if (
+    !isRecord(value)
+    || value.reserva_id !== reservaId
+    || typeof value.fecha_nacimiento !== 'string'
+    || !isRecord(value.ficha)
+  ) return null
+
+  return {
+    reserva_id: reservaId,
+    ficha: parseFicha(value.ficha),
+    fecha_nacimiento: value.fecha_nacimiento,
+  }
+}
+
+function guardarBorradorFicha(reservaId: string, ficha: FichaMatricula, fechaNacimiento: string) {
+  try {
+    sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({
+      reserva_id: reservaId,
+      ficha,
+      fecha_nacimiento: fechaNacimiento,
+    } satisfies BorradorFicha))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function quitarBorradorFicha() {
+  try {
+    sessionStorage.removeItem(DRAFT_STORAGE_KEY)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function parseDocumentos(value: unknown): DocumentoSubido[] {
   if (!Array.isArray(value)) {
     throw new Error('El resumen de documentos tiene un formato inválido.')
@@ -227,6 +267,10 @@ function formatClp(value: number) {
   }).format(value)
 }
 
+function formatLocalDate(date: Date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
 function normalizarHorario(horario: string) {
   return horario
     .trim()
@@ -234,54 +278,6 @@ function normalizarHorario(horario: string) {
     .toLocaleLowerCase('es-CL')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-}
-
-function obtenerGrupoArancel(nivel: string): GrupoArancelId | null {
-  const normalizado = normalizarHorario(nivel)
-  const basico = normalizado.match(/^(\d+)\D*basico$/)
-  if (basico) {
-    const curso = Number(basico[1])
-    if (curso >= 1 && curso <= 4) return 'basica_inicial'
-    if (curso >= 5 && curso <= 8) return 'basica_superior'
-    return null
-  }
-
-  const medioNumerico = normalizado.match(/^(\d+)\D*medio$/)
-  if (medioNumerico) {
-    const curso = Number(medioNumerico[1])
-    return curso >= 1 && curso <= 4 ? 'media' : null
-  }
-
-  const medioRomano = normalizado.match(/^(iv|iii|ii|i)\D*medio$/)
-  return medioRomano ? 'media' : null
-}
-
-function agruparAranceles(aranceles: ArancelNivel[]): ArancelPorGrupo[] {
-  const grupos: ArancelPorGrupo[] = [
-    { id: 'basica_inicial', nombre: '1° a 4° básico', valores: [] },
-    { id: 'basica_superior', nombre: '5° a 8° básico', valores: [] },
-    { id: 'media', nombre: '1° a 4° medio', valores: [] },
-  ]
-
-  for (const arancel of aranceles) {
-    const grupo = grupos.find(({ id }) => id === obtenerGrupoArancel(arancel.nivel))
-    if (!grupo) continue
-
-    const valorExistente = grupo.valores.find((valor) =>
-      valor.matricula_clp === arancel.matricula_clp
-      && valor.arancel_clp === arancel.arancel_clp)
-    if (valorExistente) {
-      valorExistente.niveles.push(arancel.nivel)
-    } else {
-      grupo.valores.push({
-        matricula_clp: arancel.matricula_clp,
-        arancel_clp: arancel.arancel_clp,
-        niveles: [arancel.nivel],
-      })
-    }
-  }
-
-  return grupos.filter((grupo) => grupo.valores.length > 0)
 }
 
 function getTramoHorario(horario: string) {
@@ -301,9 +297,19 @@ function getTramoHorario(horario: string) {
 
   return {
     dia: normalizarHorario(match[1]),
+    diaEtiqueta: match[1].trim(),
     inicio,
     termino,
   }
+}
+
+function formatHorario(horario: string) {
+  const tramo = getTramoHorario(horario)
+  if (!tramo) return horario
+
+  const horaInicio = `${String(Math.floor(tramo.inicio / 60)).padStart(2, '0')}:${String(tramo.inicio % 60).padStart(2, '0')}`
+  const horaTermino = `${String(Math.floor(tramo.termino / 60)).padStart(2, '0')}:${String(tramo.termino % 60).padStart(2, '0')}`
+  return `${tramo.diaEtiqueta} ${horaInicio} – ${horaTermino}`
 }
 
 function horariosSeCruzan(horarioA: string, horarioB: string) {
@@ -353,11 +359,31 @@ function parseDisponibilidad(data: unknown): DisponibilidadHorario[] {
   })
 }
 
+function obtenerNivelesDisponibles(bloques: DisponibilidadHorario[]) {
+  const asignaturasPorNivel = new Map<string, Set<string>>()
+  for (const bloque of bloques) {
+    if (!subjects.includes(bloque.asignatura)) continue
+    const asignaturas = asignaturasPorNivel.get(bloque.nivel) ?? new Set<string>()
+    asignaturas.add(bloque.asignatura)
+    asignaturasPorNivel.set(bloque.nivel, asignaturas)
+  }
+
+  return ordenarNiveles(
+    Array.from(asignaturasPorNivel)
+      .filter(([nivel, asignaturas]) => gradoDesdeNivel(nivel) !== null
+        && subjects.every((asignatura) => asignaturas.has(asignatura)))
+      .map(([nivel]) => nivel),
+  )
+}
+
 export default function MatriculaPage() {
   const [bloques, setBloques] = useState<DisponibilidadHorario[]>([])
   const [nivel, setNivel] = useState('')
   const [selecciones, setSelecciones] = useState<Record<string, string>>({})
-  const [etapa, setEtapa] = useState<'requisitos' | 'seleccion' | 'documentos' | 'pago' | 'confirmada'>('requisitos')
+  const [etapa, setEtapa] = useState<'curso' | 'seleccion' | 'ficha' | 'documentos' | 'pago' | 'confirmada'>('curso')
+  const [fechaNacimiento, setFechaNacimiento] = useState('')
+  const [fechaMaxima, setFechaMaxima] = useState('')
+  const [currentYear, setCurrentYear] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -390,6 +416,15 @@ export default function MatriculaPage() {
   const pendingRequest = useRef<SolicitudPendiente | null>(null)
   const reservationToRecover = useRef<string | null>(null)
   const inputsDocumentoRef = useRef<Record<string, HTMLInputElement | null>>({})
+  const inputsCamaraDocumentoRef = useRef<Record<string, HTMLInputElement | null>>({})
+
+  useEffect(() => {
+    setCurrentYear(new Date().getFullYear())
+  }, [])
+
+  useEffect(() => {
+    setFechaMaxima(formatLocalDate(new Date()))
+  }, [])
 
   const cargarBloques = useCallback(async () => {
     setLoading(true)
@@ -410,9 +445,10 @@ export default function MatriculaPage() {
 
       const publishedBlocks = parseDisponibilidad(data ?? [])
       setBloques(publishedBlocks)
-      setNivel((current) => current && publishedBlocks.some((block) => block.nivel === current)
+      const availableLevels = obtenerNivelesDisponibles(publishedBlocks)
+      setNivel((current) => current && availableLevels.includes(current)
         ? current
-        : publishedBlocks[0]?.nivel ?? '')
+        : '')
     } catch (loadError) {
       console.error('Error inesperado al cargar la oferta de horarios:', loadError)
       setError('No pudimos conectar con la oferta de horarios. Intenta nuevamente.')
@@ -569,11 +605,29 @@ export default function MatriculaPage() {
             documentos: parseDocumentos(data.documentos ?? []),
             documentos_faltantes: missingDocuments,
           })
+          let borrador: BorradorFicha | null = null
+          try {
+            const storedDraft = sessionStorage.getItem(DRAFT_STORAGE_KEY)
+            borrador = storedDraft
+              ? parseBorradorFicha(JSON.parse(storedDraft) as unknown, reservationId)
+              : null
+          } catch {
+            console.error('No se pudo recuperar el borrador local de matrícula.')
+          }
+          const datosGuardados = parseFicha(data.datos)
+          const fechaGuardada = borrador?.fecha_nacimiento
+            || datosGuardados.estudiante_fecha_nacimiento
+            || fechaNacimiento
           setFicha({
-            ...parseFicha(data.datos),
-            consentimiento: data.consentimiento_guardado,
+            ...datosGuardados,
+            ...(borrador?.ficha ?? {}),
+            estudiante_fecha_nacimiento: fechaGuardada,
+            consentimiento: borrador
+              ? borrador.ficha.consentimiento
+              : data.consentimiento_guardado,
           })
-          setFichaModificada(false)
+          setFechaNacimiento(fechaGuardada)
+          setFichaModificada(Boolean(borrador))
           setNivel(data.nivel)
         }
       } catch {
@@ -587,7 +641,16 @@ export default function MatriculaPage() {
     return () => {
       active = false
     }
-  }, [reservationId, resumenRefresh])
+  }, [fechaNacimiento, reservationId, resumenRefresh])
+
+  useEffect(() => {
+    if (!reserva || !resumen || !['ficha', 'documentos'].includes(etapa)) return
+
+    if (!guardarBorradorFicha(reserva.id, ficha, fechaNacimiento)) {
+      console.error('No se pudo guardar el borrador local de matrícula.')
+      setNotice('No pudimos guardar el borrador en esta sesión. No cierres esta pestaña antes de continuar.')
+    }
+  }, [etapa, fechaNacimiento, ficha, reserva, resumen])
 
   useEffect(() => {
     if (loading || restauracionCompleta) return
@@ -646,6 +709,9 @@ export default function MatriculaPage() {
                 } catch (storageError) {
                   console.error('No se pudo limpiar el estado local de matrícula:', storageError)
                 }
+                if (!quitarBorradorFicha()) {
+                  console.error('No se pudo limpiar el borrador local de matrícula.')
+                }
                 setRestauracionCompleta(true)
                 return
               }
@@ -665,10 +731,20 @@ export default function MatriculaPage() {
                   deadline: performance.now() + remaining * 1000,
                 })
                 setReservaVencida(false)
-                setEtapa(result.estado === 'pago_pendiente' ? 'pago' : 'documentos')
+                const etapaGuardada = parsed.etapa
+                setEtapa(result.estado === 'pago_pendiente'
+                  ? 'pago'
+                  : etapaGuardada === 'ficha'
+                    || etapaGuardada === 'documentos'
+                    || etapaGuardada === 'pago'
+                    ? etapaGuardada
+                    : 'ficha')
                 reservationToRecover.current = null
               } else {
                 localStorage.removeItem(FLOW_STORAGE_KEY)
+                if (!quitarBorradorFicha()) {
+                  console.error('No se pudo limpiar el borrador local de matrícula.')
+                }
                 reservationToRecover.current = null
                 setReservaVencida(true)
                 setEtapa('seleccion')
@@ -682,7 +758,7 @@ export default function MatriculaPage() {
               }
               setRecuperandoReserva(true)
               setEtapa('seleccion')
-              setNotice('No pudimos verificar la reserva. Al reintentar, se recuperará con la misma solicitud sin renovar su vencimiento.')
+              setNotice('No pudimos verificar la reserva. Puedes reintentar para continuar con los mismos horarios.')
             }
 
             setRestauracionCompleta(true)
@@ -705,7 +781,8 @@ export default function MatriculaPage() {
               selecciones: parsed.selecciones as Record<string, string>,
               claveIdempotencia: parsed.claveIdempotencia,
             }
-            setNotice('Se recuperó una solicitud pendiente. Continúa para completar la verificación sin reiniciar su TTL.')
+            setEtapa('curso')
+            setNotice('Recuperamos tu selección. Para continuar, vuelve a escribir la fecha de nacimiento.')
           } else {
             localStorage.removeItem(PENDING_STORAGE_KEY)
           }
@@ -734,6 +811,9 @@ export default function MatriculaPage() {
       setEtapa('seleccion')
       setNotice('La reserva venció. Sus cupos ya no están apartados; actualiza la disponibilidad antes de continuar.')
       void cargarBloques()
+      if (!quitarBorradorFicha()) {
+        console.error('No se pudo limpiar el borrador local de matrícula.')
+      }
       try {
         localStorage.removeItem(FLOW_STORAGE_KEY)
         localStorage.removeItem(PENDING_STORAGE_KEY)
@@ -765,8 +845,8 @@ export default function MatriculaPage() {
     }
   }, [etapa, nivel, reserva, selecciones])
 
-  const niveles = useMemo(
-    () => [...new Set(bloques.map((bloque) => bloque.nivel))],
+  const nivelesDisponibles = useMemo(
+    () => obtenerNivelesDisponibles(bloques),
     [bloques],
   )
 
@@ -798,8 +878,55 @@ export default function MatriculaPage() {
     }, {})
   }, [bloques, nivel])
 
+  const arancelCurso = aranceles.find((arancel) => arancel.nivel === nivel)
   const arancelAnual = aranceles.find((arancel) => arancel.nivel === (resumen?.nivel ?? nivel))?.arancel_clp
-  const arancelesAgrupados = useMemo(() => agruparAranceles(aranceles), [aranceles])
+  const resultadoEdad = nivel && fechaNacimiento ? evaluarEdad(nivel, fechaNacimiento) : null
+  const resultadoEdadFicha = resumen && ficha.estudiante_fecha_nacimiento
+    ? evaluarEdad(resumen.nivel, ficha.estudiante_fecha_nacimiento)
+    : null
+  const cursosSugeridos = resultadoEdad?.estado === 'no_corresponde' && resultadoEdad.edad !== null
+    ? nivelesSugeridos(resultadoEdad.edad, nivelesDisponibles)
+    : []
+  const catalogosListos = !catalogosLoading
+    && !catalogosError
+    && tiposDocumento.length > 0
+    && aranceles.length > 0
+  const puedeContinuarASeleccion = resultadoEdad?.estado === 'ok' && catalogosListos
+  const cantidadSeleccionada = subjects.filter((subject) => Boolean(selecciones[subject])).length
+  const horariosElegidos = subjects.flatMap((subject) => {
+    const option = (opcionesPorAsignatura[subject] ?? [])
+      .find((candidate) => candidate.key === selecciones[subject])
+    if (!option) return []
+    const tramo = getTramoHorario(option.horario)
+    return tramo ? [{ asignatura: subject, horario: option.horario, ...tramo }] : []
+  })
+  const horariosPorDia = new Map<string, typeof horariosElegidos>()
+  for (const horario of horariosElegidos) {
+    const delDia = horariosPorDia.get(horario.dia) ?? []
+    delDia.push(horario)
+    horariosPorDia.set(horario.dia, delDia)
+  }
+  for (const delDia of horariosPorDia.values()) {
+    delDia.sort((a, b) => a.inicio - b.inicio)
+  }
+  const diasPrincipales = [
+    { clave: 'lunes', nombre: 'Lunes' },
+    { clave: 'martes', nombre: 'Martes' },
+    { clave: 'miercoles', nombre: 'Miércoles' },
+    { clave: 'jueves', nombre: 'Jueves' },
+    { clave: 'viernes', nombre: 'Viernes' },
+  ]
+  const diasAdicionales = [
+    { clave: 'sabado', nombre: 'Sábado' },
+    { clave: 'domingo', nombre: 'Domingo' },
+  ].filter(({ clave }) => horariosPorDia.has(clave))
+  const otrosDias = Array.from(horariosPorDia.keys())
+    .filter((dia) => ![...diasPrincipales, ...diasAdicionales].some((item) => item.clave === dia))
+    .map((clave) => ({
+      clave,
+      nombre: horariosPorDia.get(clave)?.[0]?.diaEtiqueta ?? clave,
+    }))
+  const diasSemana = [...diasPrincipales, ...diasAdicionales, ...otrosDias]
   const documentosObligatoriosFaltantes = useMemo(() => {
     const faltantes = new Map<string, string>()
     for (const faltante of resumen?.documentos_faltantes ?? []) {
@@ -818,6 +945,8 @@ export default function MatriculaPage() {
 
     return Array.from(faltantes, ([codigo, nombre]) => ({ codigo, nombre }))
   }, [resumen, tiposDocumento])
+  const tiposDocumentoSubidos = tiposDocumento.filter((tipo) =>
+    resumen?.documentos.some((documento) => documento.tipo === tipo.codigo)).length
   const seleccionCompleta = subjects.every((subject) => Boolean(selecciones[subject]))
   const fichaSoloLectura = resumenLoading || !resumen || resumen.estado !== 'activa'
   const camposFichaObligatorios = [
@@ -843,28 +972,9 @@ export default function MatriculaPage() {
     .filter((campo) => campo.valor.trim().length === 0)
     .map((campo) => campo.etiqueta)
   const fichaCompleta = camposFichaPendientes.length === 0 && ficha.consentimiento
-  const motivosBloqueoPago: string[] = []
-  if (!reserva) motivosBloqueoPago.push('No hay una reserva vigente.')
-  else if (segundosRestantes <= 0) motivosBloqueoPago.push('La reserva venció; inicia una nueva reserva.')
-  if (camposFichaPendientes.length > 0) {
-    motivosBloqueoPago.push(`Completa estos campos: ${camposFichaPendientes.join(', ')}.`)
-  }
-  if (!ficha.consentimiento) motivosBloqueoPago.push('Acepta los Términos y Condiciones.')
-  if (catalogosLoading) motivosBloqueoPago.push('Espera a que se carguen los requisitos de documentos.')
-  else if (catalogosError || tiposDocumento.length === 0) {
-    motivosBloqueoPago.push('No se pudieron verificar los requisitos de documentos.')
-  }
-  if (documentosObligatoriosFaltantes.length > 0) {
-    motivosBloqueoPago.push(
-      `Sube los documentos obligatorios: ${documentosObligatoriosFaltantes.map(({ nombre }) => nombre).join(', ')}.`,
-    )
-  }
-  if (fichaModificada) motivosBloqueoPago.push('Guarda la ficha después de completar o cambiar los datos.')
-  if (resumenLoading) motivosBloqueoPago.push('Espera a que termine la validación de la ficha.')
-  else if (!resumen) motivosBloqueoPago.push('No se pudo verificar la ficha de matrícula.')
-  else if (resumen.estado !== 'activa') {
-    motivosBloqueoPago.push(`La reserva debe estar activa; su estado actual es «${resumen.estado}».`)
-  }
+  const fichaPendienteGuardar = fichaModificada
+    || !isRecord(resumen?.datos)
+    || !resumen?.consentimiento_guardado
   const puedeContinuarAPago = Boolean(reserva)
     && segundosRestantes > 0
     && fichaCompleta
@@ -874,9 +984,17 @@ export default function MatriculaPage() {
     && documentosObligatoriosFaltantes.length === 0
     && !fichaModificada
     && !fichaSoloLectura
+  const puedeContinuarDesdeDocumentos = Boolean(reserva)
+    && segundosRestantes > 0
+    && fichaCompleta
+    && !catalogosLoading
+    && !catalogosError
+    && tiposDocumento.length > 0
+    && documentosObligatoriosFaltantes.length === 0
+    && !fichaSoloLectura
 
   const seleccionarNivel = (newLevel: string) => {
-    if (reserva) return
+    if (reserva || recuperandoReserva) return
     setNivel(newLevel)
     setSelecciones({})
     setNotice(null)
@@ -887,8 +1005,21 @@ export default function MatriculaPage() {
   const confirmarSeleccion = async () => {
     if (!seleccionCompleta) return
     if (reserva) {
-      setEtapa('documentos')
+      setEtapa('ficha')
       return
+    }
+    if (!recuperandoReserva) {
+      if (!fechaNacimiento) {
+        setEtapa('curso')
+        setNotice('Recuperamos tu selección. Para continuar, vuelve a escribir la fecha de nacimiento.')
+        return
+      }
+      const edadActual = evaluarEdad(nivel, fechaNacimiento)
+      if (edadActual.estado !== 'ok') {
+        setEtapa('curso')
+        setActionError(edadActual.mensaje)
+        return
+      }
     }
 
     setCreatingReservation(true)
@@ -920,12 +1051,16 @@ export default function MatriculaPage() {
           nivel,
           clave_idempotencia: idempotencyKey,
           selecciones: selections,
+          ...(fechaNacimiento ? { fecha_nacimiento: fechaNacimiento } : {}),
         }),
         cache: 'no-store',
       })
       const result: unknown = await response.json()
 
       if (!response.ok || !isRecord(result)) {
+        const campo = isRecord(result) && typeof result.campo === 'string'
+          ? result.campo
+          : null
         if (response.status < 500) {
           localStorage.removeItem(PENDING_STORAGE_KEY)
           pendingRequest.current = null
@@ -936,6 +1071,9 @@ export default function MatriculaPage() {
             setReservaVencida(true)
             setNotice('La reserva anterior venció o terminó. Puedes modificar la selección y comenzar otra.')
           }
+        }
+        if (campo === 'fecha_nacimiento') {
+          setEtapa('curso')
         }
         setActionError(isRecord(result) && typeof result.error === 'string'
           ? result.error
@@ -960,10 +1098,16 @@ export default function MatriculaPage() {
         idempotencyKey,
         deadline: performance.now() + remaining * 1000,
       }
+      const fichaConFecha = { ...ficha, estudiante_fecha_nacimiento: fechaNacimiento }
+      setFicha(fichaConFecha)
+      if (!guardarBorradorFicha(activeReservation.id, fichaConFecha, fechaNacimiento)) {
+        console.error('No se pudo guardar el borrador local de matrícula.')
+        setNotice('No pudimos guardar el borrador en esta sesión. No cierres esta pestaña antes de continuar.')
+      }
       setReserva(activeReservation)
       setReservaVencida(false)
       setRecuperandoReserva(false)
-      setEtapa('documentos')
+      setEtapa('ficha')
       reservationToRecover.current = null
       pendingRequest.current = null
       localStorage.removeItem(PENDING_STORAGE_KEY)
@@ -973,11 +1117,6 @@ export default function MatriculaPage() {
     } finally {
       setCreatingReservation(false)
     }
-  }
-
-  const continuarAPago = () => {
-    if (!puedeContinuarAPago) return
-    setEtapa('pago')
   }
 
   const iniciarPagoFlow = async () => {
@@ -1029,9 +1168,8 @@ export default function MatriculaPage() {
     setErrorFicha(null)
   }
 
-  const guardarFicha = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (!reserva || fichaSoloLectura) return
+  const guardarFicha = async () => {
+    if (!reserva || fichaSoloLectura) return false
 
     setGuardandoFicha(true)
     setMensajeFicha(null)
@@ -1052,7 +1190,8 @@ export default function MatriculaPage() {
           ? result.campo
           : null
         setErrorFicha({ mensaje: message, campo })
-        return
+        if (campo && campo !== 'consentimiento') setEtapa('ficha')
+        return false
       }
 
       setMensajeFicha(typeof result.mensaje === 'string'
@@ -1060,16 +1199,65 @@ export default function MatriculaPage() {
         : 'Ficha guardada correctamente.')
       setFichaModificada(false)
       setResumenRefresh((current) => current + 1)
+      return true
     } catch {
       console.error('No se pudo guardar la ficha de matrícula.')
       setErrorFicha({
         mensaje: 'No pudimos conectar con el servicio de matrícula. Intenta nuevamente.',
         campo: null,
       })
+      return false
     } finally {
       setGuardandoFicha(false)
     }
   }
+
+  const avanzarDesdeFicha = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (fichaSoloLectura) return
+
+    setMensajeFicha(null)
+    setErrorFicha(null)
+    if (resultadoEdadFicha?.estado !== 'ok') {
+      setErrorFicha({
+        mensaje: resultadoEdadFicha?.mensaje ?? 'No se pudo validar la fecha de nacimiento.',
+        campo: 'estudiante_fecha_nacimiento',
+      })
+      return
+    }
+
+    if (reserva && !guardarBorradorFicha(reserva.id, ficha, fechaNacimiento)) {
+      setErrorFicha({
+        mensaje: 'No pudimos guardar el borrador en esta sesión. Intenta nuevamente.',
+        campo: null,
+      })
+      return
+    }
+    setEtapa('documentos')
+  }
+
+  const avanzarDesdeDocumentos = async () => {
+    if (!puedeContinuarDesdeDocumentos || guardandoFicha) return
+    setErrorFicha(null)
+    setMensajeFicha(null)
+    const necesitaGuardar = fichaPendienteGuardar
+    if (necesitaGuardar && !(await guardarFicha())) return
+
+    if (!quitarBorradorFicha()) {
+      console.error('No se pudo limpiar el borrador local de matrícula.')
+      setErrorFicha({
+        mensaje: 'No pudimos limpiar el borrador local de esta sesión. Intenta nuevamente.',
+        campo: null,
+      })
+      return
+    }
+    setEtapa('pago')
+  }
+
+  useEffect(() => {
+    if (!errorFicha?.campo) return
+    document.getElementById(errorFicha.campo)?.focus()
+  }, [errorFicha, etapa])
 
   const subirDocumento = async (tipo: TipoDocumentoMatricula, file: File) => {
     if (!reserva || fichaSoloLectura) return
@@ -1232,12 +1420,51 @@ export default function MatriculaPage() {
         type={tipo}
         required={requerido}
         value={ficha[campo]}
-        onChange={(event) => actualizarCampoFicha(campo, event.target.value)}
+        onChange={(event) => {
+          if (campo !== 'estudiante_fecha_nacimiento') {
+            actualizarCampoFicha(campo, event.target.value)
+          }
+        }}
         disabled={fichaSoloLectura || guardandoFicha}
-        aria-invalid={errorFicha?.campo === campo}
-        aria-describedby={errorFicha?.campo === campo ? `${campo}-error` : undefined}
-        className="mt-2 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm font-normal disabled:bg-slate-100"
+        readOnly={campo === 'estudiante_fecha_nacimiento'}
+        aria-readonly={campo === 'estudiante_fecha_nacimiento'}
+        tabIndex={campo === 'estudiante_fecha_nacimiento' ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (campo === 'estudiante_fecha_nacimiento' && event.key !== 'Tab') {
+            event.preventDefault()
+          }
+        }}
+        min={campo === 'estudiante_fecha_nacimiento' ? '1920-01-01' : undefined}
+        max={campo === 'estudiante_fecha_nacimiento' ? fechaMaxima : undefined}
+        aria-invalid={
+          errorFicha?.campo === campo
+          || (campo === 'estudiante_fecha_nacimiento'
+            && resultadoEdadFicha !== null
+            && resultadoEdadFicha.estado !== 'ok')
+        }
+        aria-describedby={[
+          errorFicha?.campo === campo ? `${campo}-error` : '',
+          campo === 'estudiante_fecha_nacimiento' && resultadoEdadFicha ? `${campo}-edad` : '',
+        ].filter(Boolean).join(' ') || undefined}
+        className={`mt-2 w-full rounded-xl border border-slate-300 p-3 text-sm font-normal disabled:bg-slate-100 ${
+          campo === 'estudiante_fecha_nacimiento'
+            ? 'pointer-events-none cursor-not-allowed bg-slate-100'
+            : 'bg-white'
+        }`}
       />
+      {campo === 'estudiante_fecha_nacimiento' && resultadoEdadFicha && (
+        <span
+          id={`${campo}-edad`}
+          aria-live="polite"
+          className={`mt-1 block text-xs font-medium ${
+            resultadoEdadFicha.estado === 'ok' ? 'text-[#285F45]' : 'text-[#9F3030]'
+          }`}
+        >
+          {resultadoEdadFicha.estado === 'ok'
+            ? `Corresponde a ${resumen?.nivel} (${resultadoEdadFicha.edad} años al 31-03-${ANIO_ESCOLAR_MATRICULA}).`
+            : resultadoEdadFicha.mensaje}
+        </span>
+      )}
       {errorFicha?.campo === campo && (
         <span id={`${campo}-error`} className="mt-1 block text-xs font-medium text-[#9F3030]">
           {errorFicha.mensaje}
@@ -1311,6 +1538,9 @@ export default function MatriculaPage() {
     } catch (storageError) {
       console.error('No se pudo limpiar el estado local de matrícula:', storageError)
     }
+    if (!quitarBorradorFicha()) {
+      console.error('No se pudo limpiar el borrador local de matrícula.')
+    }
     pendingRequest.current = null
     reservationToRecover.current = null
     setRecuperandoReserva(false)
@@ -1326,59 +1556,95 @@ export default function MatriculaPage() {
     if (reservationId) void cargarBloques()
   }
 
+  const pasoActual: 1 | 2 | 3 | 4 | 5 | 6 = etapa === 'curso'
+    ? 1
+    : etapa === 'seleccion'
+      ? 2
+      : etapa === 'ficha'
+        ? 3
+        : etapa === 'documentos'
+          ? 4
+          : etapa === 'pago'
+            ? 5
+            : 6
+  const botonPrincipalSeleccion = () => (
+    <button
+      type="button"
+      onClick={() => void confirmarSeleccion()}
+      disabled={cantidadSeleccionada !== subjects.length || creatingReservation}
+      className="w-full rounded-xl bg-[#2E6DA4] px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {creatingReservation
+        ? 'Creando reserva…'
+        : reserva
+          ? 'Volver a la ficha'
+          : recuperandoReserva
+            ? 'Recuperar reserva'
+            : cantidadSeleccionada < subjects.length
+              ? `Elige ${subjects.length - cantidadSeleccionada} más para continuar`
+              : 'Apartar cupos y continuar'}
+    </button>
+  )
+
   return (
     <main className="min-h-screen bg-[#EAF2F8] px-4 py-10 text-[#1A2C42] sm:px-6 lg:px-8">
       <div className="mx-auto max-w-5xl">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-[#4B8ECB] transition-colors hover:text-[#1A2C42]"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Volver al inicio
-        </Link>
-
         <section className="mt-8 rounded-3xl bg-white p-6 shadow-sm sm:p-10">
-          <div className="mx-auto max-w-3xl text-center">
-            <span className="inline-flex items-center gap-2 rounded-full bg-[#F5D372]/30 px-4 py-2 text-xs font-bold uppercase tracking-wide text-[#1A2C42]">
-              <BookOpenCheck className="h-4 w-4" aria-hidden="true" />
-              Matrícula 2027
-            </span>
-            <h1 className="mt-5 text-3xl font-extrabold tracking-tight sm:text-4xl">
-              {etapa === 'requisitos'
-                ? 'Antes de empezar'
+          <header className="grid grid-cols-2 items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
+            <Link
+              href="/"
+              className="row-start-2 inline-flex items-center gap-2 text-sm font-semibold text-[#4B8ECB] transition-colors hover:text-[#1A2C42] sm:col-start-1 sm:row-start-1"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Volver al inicio
+            </Link>
+            <p className="col-span-2 text-center text-base font-extrabold text-[#1A2C42] sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:text-lg">
+              Colegio Virtual Esencia
+            </p>
+            <div className="col-start-2 row-start-2 justify-self-end sm:col-start-3 sm:row-start-1">
+              {reserva ? (
+                <RelojReserva segundos={segundosRestantes} />
+              ) : (
+                <span className="inline-flex rounded-full bg-[#F5D372]/30 px-3 py-2 text-xs font-bold text-[#1A2C42] sm:px-4 sm:text-sm">
+                  Matrícula {ANIO_ESCOLAR_MATRICULA}
+                </span>
+              )}
+            </div>
+          </header>
+
+          <PasosMatricula actual={pasoActual} />
+
+          <div className="mx-auto mt-8 max-w-3xl text-center">
+            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
+              {etapa === 'curso'
+                ? '¿Para quién es la matrícula?'
                 : etapa === 'seleccion'
-                ? 'Selecciona los horarios de tu estudiante'
-                : etapa === 'documentos'
-                  ? 'Ficha y documentos'
-                  : etapa === 'confirmada'
-                    ? 'Matrícula confirmada'
-                    : 'Confirmación y pago'}
+                  ? 'Elige un horario para cada asignatura'
+                  : etapa === 'ficha'
+                      ? 'Ficha del estudiante y apoderado'
+                      : etapa === 'documentos'
+                        ? 'Sube los documentos'
+                    : etapa === 'confirmada'
+                      ? 'Matrícula confirmada'
+                      : etapa === 'pago'
+                          ? 'Revisa y paga la matrícula'
+                          : 'Ficha del estudiante y apoderado'}
             </h1>
             <p className="mt-4 text-sm leading-6 text-[var(--brand-subtext)] sm:text-base">
-              {etapa === 'requisitos'
-                ? 'Revisa lo que necesitarás antes de elegir horarios.'
+              {etapa === 'curso'
+                ? 'Elige el curso y escribe la fecha de nacimiento del estudiante. Revisamos que el curso corresponda a su edad antes de apartar cupos.'
                 : etapa === 'seleccion'
-                ? 'Elige un horario para cada asignatura obligatoria. Las secciones equivalentes del mismo ramo y horario se muestran agrupadas.'
-                : etapa === 'documentos'
-                  ? 'Completa la ficha y adjunta los documentos obligatorios para continuar al pago.'
-                  : etapa === 'confirmada'
-                    ? 'El pago se confirmó correctamente.'
-                    : 'Revisa los horarios y valores antes de pagar la matrícula con tarjeta.'}
+                  ? `${nivel} · 5 asignaturas obligatorias. Los cupos se confirman al apartar; si un horario se llena mientras eliges, te avisamos.`
+                  : etapa === 'ficha'
+                      ? 'Todos los campos son obligatorios salvo los que dicen “opcional”. Si recargas la página, lo guardado y el tiempo se mantienen.'
+                      : etapa === 'documentos'
+                        ? 'PDF, JPG o PNG de hasta 10 MB. Una foto clara tomada con el celular también sirve.'
+                    : etapa === 'confirmada'
+                      ? 'El pago se confirmó correctamente.'
+                      : etapa === 'pago'
+                          ? 'Revisa que todo esté bien. Al pagar te llevamos a Flow para pagar con tarjeta.'
+                          : 'Todos los campos son obligatorios salvo los que dicen “opcional”. Si recargas la página, lo guardado y el tiempo se mantienen.'}
             </p>
-            <div
-              role="status"
-              className="mt-6 rounded-2xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm font-medium text-[#1A2C42]"
-            >
-              {etapa === 'confirmada'
-                ? notice
-                : <>Los cupos consideran matrículas confirmadas y reservas temporales vigentes.
-                    {reserva
-                      ? ` Reserva creada y persistida. Tiempo restante: ${formatTime(segundosRestantes)}.`
-                      : reservaVencida
-                        ? ' La reserva anterior venció; sus cupos ya no están apartados.'
-                        : ' La selección no aparta cupos hasta crear una reserva.'}
-                  </>}
-            </div>
           </div>
 
           {loading || !restauracionCompleta ? (
@@ -1386,7 +1652,7 @@ export default function MatriculaPage() {
               <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
               Cargando horarios...
             </div>
-          ) : error && etapa !== 'requisitos' ? (
+          ) : error ? (
             <div className="mx-auto mt-10 max-w-2xl rounded-2xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-5 text-center" role="alert">
               <p className="font-semibold text-[#9F3030]">{error}</p>
               <button
@@ -1406,170 +1672,277 @@ export default function MatriculaPage() {
                 Enviamos al correo del apoderado un enlace para crear la contraseña. El usuario para iniciar sesión será el correo del estudiante.
               </p>
             </section>
-          ) : etapa === 'requisitos' ? (
-            <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="requisitos-title">
-              <div className="space-y-6 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
-                <div>
-                  <h2 id="requisitos-title" className="text-lg font-bold">Documentos obligatorios</h2>
-                  <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                    Debes adjuntarlos durante la matrícula para continuar al pago.
-                  </p>
-                  {catalogosLoading ? (
-                    <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando requisitos...</p>
-                  ) : catalogosError ? (
-                    <div className="mt-3" role="alert">
-                      <p className="text-sm font-semibold text-[#9F3030]">{catalogosError}</p>
-                      <button
-                        type="button"
-                        onClick={() => void cargarCatalogos()}
-                        className="mt-3 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold"
-                      >
-                        Reintentar
-                      </button>
-                    </div>
-                  ) : (
-                    <ul className="mt-3 space-y-3">
-                      {tiposDocumento.map((documento) => (
-                        <li key={documento.codigo} className="rounded-xl bg-white p-4 text-sm">
-                          <span className="font-semibold">{documento.nombre}</span>
-                          {documento.ayuda && (
-                            <p className="mt-1 text-[var(--brand-subtext)]">{documento.ayuda}</p>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div>
-                  <h2 className="text-lg font-bold">Datos que te pediremos</h2>
-                  <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-                    <li className="rounded-xl bg-white p-4">Estudiante: identificación, nacimiento, nacionalidad, colegio y correo.</li>
-                    <li className="rounded-xl bg-white p-4">Apoderado: identificación, dirección, comuna, correo y teléfono.</li>
-                    <li className="rounded-xl bg-white p-4">Contacto de emergencia: nombre, teléfono y parentesco opcional.</li>
-                  </ul>
-                </div>
-
-                <div>
-                  <h2 className="text-lg font-bold">Medio de pago</h2>
-                  <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                    La matrícula se paga ahora con tarjeta de débito o crédito.
-                  </p>
-                </div>
-
-                <div>
-                  <h2 className="text-lg font-bold">Valores por nivel</h2>
-                  {catalogosLoading ? (
-                    <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando valores...</p>
-                  ) : arancelesAgrupados.length === 0 ? (
-                    <p className="mt-3 text-sm text-[var(--brand-subtext)]">No hay valores publicados.</p>
-                  ) : (
-                    <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-                      {arancelesAgrupados.map((grupo) => (
-                        <li key={grupo.id} className="rounded-xl bg-white p-4 text-sm">
-                          <h3 className="font-bold">{grupo.nombre}</h3>
-                          {grupo.valores.map((arancel) => (
-                            <div key={`${arancel.matricula_clp}-${arancel.arancel_clp}`}>
-                              {grupo.valores.length > 1 && (
-                                <p className="mt-2 text-xs text-[var(--brand-subtext)]">
-                                  Aplica a: {arancel.niveles.join(', ')}
-                                </p>
-                              )}
-                              <p className="mt-2">
-                                Matrícula (se paga ahora): <strong>{formatClp(arancel.matricula_clp)}</strong>
-                              </p>
-                              <p className="mt-1">
-                                Arancel anual (se paga en enero): <strong>{formatClp(arancel.arancel_clp)}</strong>
-                              </p>
-                              <p className="mt-1 text-[var(--brand-subtext)]">
-                                Al contado o en cuotas con tarjeta de crédito.
-                              </p>
-                            </div>
-                          ))}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
-                  Al elegir los horarios, tus cupos quedan apartados por un tiempo limitado para completar la ficha y pagar. Debes adjuntar los documentos obligatorios para continuar a Flow.
-                </p>
-
-                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setEtapa('seleccion')}
-                    disabled={catalogosLoading || Boolean(catalogosError) || tiposDocumento.length === 0 || aranceles.length === 0}
-                    className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Tengo todo, continuar
-                  </button>
-                </div>
-              </div>
-            </section>
-          ) : bloques.length === 0 ? (
-            <div className="mx-auto mt-10 max-w-2xl rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 text-center">
-              <ShieldAlert className="mx-auto h-8 w-8 text-[#F5D372]" aria-hidden="true" />
-              <p className="mt-3 font-semibold">Aún no hay horarios publicados.</p>
-              <p className="mt-1 text-sm text-[var(--brand-subtext)]">Vuelve a revisar más adelante.</p>
-            </div>
-          ) : etapa === 'pago' ? (
-            <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="pago-title">
-              <div className="rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
-                <div className="flex items-start gap-4">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#5B9CD8]/10 text-[#4B8ECB]">
-                    <Clock3 className="h-6 w-6" aria-hidden="true" />
-                  </span>
+          ) : etapa === 'curso' ? (
+            <section className="mx-auto mt-10 max-w-5xl" aria-labelledby="curso-title">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
+                <div className="space-y-6 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-5 sm:p-8">
                   <div>
-                    <h2 id="pago-title" className="text-lg font-bold">Resumen y pago de matrícula</h2>
-                    <p className="mt-2 text-sm leading-6 text-[var(--brand-subtext)]">
-                      La matrícula se paga ahora. El arancel anual se paga en enero, al contado o en cuotas.
+                    <label htmlFor="nivel" className="mb-2 block text-sm font-bold">Curso al que postula</label>
+                    <select
+                      id="nivel"
+                      value={nivel}
+                      onChange={(event) => seleccionarNivel(event.target.value)}
+                      disabled={Boolean(reserva) || recuperandoReserva}
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm disabled:bg-slate-100"
+                    >
+                      <option value="">Selecciona un curso</option>
+                      {nivelesDisponibles.map((option) => (
+                        <option key={option} value={option}>{option}</option>
+                      ))}
+                    </select>
+                    {reserva && (
+                      <p className="mt-2 text-xs text-[var(--brand-subtext)]">
+                        Para cambiar el curso, cancela la reserva.
+                      </p>
+                    )}
+                    {nivelesDisponibles.length === 0 && !loading && (
+                      <p className="mt-3 text-sm text-[var(--brand-subtext)]">
+                        Aún no hay cursos con horarios publicados. Vuelve a revisar más adelante.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="fecha-nacimiento-curso" className="mb-2 block text-sm font-bold">
+                      Fecha de nacimiento del estudiante
+                    </label>
+                    <input
+                      id="fecha-nacimiento-curso"
+                      type="date"
+                      min="1920-01-01"
+                      max={fechaMaxima}
+                      value={fechaNacimiento}
+                      onChange={(event) => {
+                        setFechaNacimiento(event.target.value)
+                        setActionError(null)
+                      }}
+                      className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm"
+                    />
+                  </div>
+
+                  <div aria-live="polite" aria-atomic="true" className="min-h-24">
+                    {!nivel || !fechaNacimiento ? (
+                      <p className="rounded-xl bg-slate-100 p-4 text-sm text-[#44556B]">
+                        Completa el curso y la fecha para revisar la edad.
+                      </p>
+                    ) : resultadoEdad?.estado === 'ok' ? (
+                      <div className="rounded-xl border border-[#3D7A56]/40 bg-[#3D7A56]/10 p-4">
+                        <h2 className="font-bold text-[#285F45]">Corresponde a {nivel}</h2>
+                        <p className="mt-1 text-sm text-[#285F45]">{resultadoEdad.mensaje}</p>
+                      </div>
+                    ) : resultadoEdad?.estado === 'no_corresponde' ? (
+                      <div className="space-y-3 rounded-xl border border-[#E96A6A]/40 bg-[#E96A6A]/10 p-4">
+                        <p className="text-sm font-semibold text-[#9F3030]">{resultadoEdad.mensaje}</p>
+                        <div>
+                          <p className="text-sm font-semibold">Cursos que le corresponden:</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {cursosSugeridos.map((cursoSugerido) => (
+                              <button
+                                key={cursoSugerido}
+                                type="button"
+                                onClick={() => seleccionarNivel(cursoSugerido)}
+                                className="rounded-lg border border-[#2E6DA4] bg-white px-3 py-2 text-sm font-semibold text-[#1F5683] hover:bg-[#EAF2F8]"
+                              >
+                                {cursoSugerido}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <p className="text-sm">
+                          ¿Es un caso especial (NEE o estudios interrumpidos)?{' '}
+                          <Link href="/soporte?motivo=edad" className="font-semibold text-[#1F5683] underline">
+                            Escríbenos y lo revisamos
+                          </Link>
+                          .
+                        </p>
+                      </div>
+                    ) : resultadoEdad?.estado === 'mayor_de_edad' ? (
+                      <div className="space-y-3 rounded-xl border border-[#E96A6A]/40 bg-[#E96A6A]/10 p-4">
+                        <p className="text-sm font-semibold text-[#9F3030]">{resultadoEdad.mensaje}</p>
+                        <a
+                          href="https://www.ayudamineduc.cl/ficha/examenes-libres-mayores-de-18-anos-12"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block text-sm font-semibold text-[#1F5683] underline"
+                        >
+                          exámenes libres para mayores de 18 años
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm text-[#1A2C42]">
+                        {resultadoEdad?.mensaje}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (puedeContinuarASeleccion) {
+                          setNotice(null)
+                          setActionError(null)
+                          setEtapa('seleccion')
+                        }
+                      }}
+                      disabled={!puedeContinuarASeleccion}
+                      className="w-full rounded-xl bg-[#2E6DA4] px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Continuar a horarios
+                    </button>
+                    <p className="text-center text-xs text-[var(--brand-subtext)]">
+                      El reloj aún no corre. Parte al apartar horarios.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-6 rounded-xl border border-slate-200 bg-white p-5">
-                  <p className="text-sm"><span className="font-semibold">Nivel:</span> {resumen?.nivel ?? nivel}</p>
-                  <h3 className="mt-5 font-bold">Cinco ramos y sus horarios</h3>
-                  <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {subjects.map((subject) => {
-                      const selectedKey = selecciones[subject]
-                      const selectedOption = (opcionesPorAsignatura[subject] ?? [])
-                        .find((option) => option.key === selectedKey)
-                      return (
-                        <li key={subject} className="rounded-lg bg-[#F8FBFD] p-3 text-sm">
-                          <span className="font-semibold">{subject}:</span>{' '}
-                          {selectedOption?.horario ?? 'Sin selección'}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                  <p className="mt-5 text-sm">
-                    Matrícula: <strong>{resumen ? formatClp(resumen.matricula_clp) : 'Cargando valor…'}</strong>
+                <aside className="space-y-6">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5">
+                    <h2 className="text-lg font-bold">Valores</h2>
+                    {!nivel ? (
+                      <p className="mt-3 text-sm text-[var(--brand-subtext)]">Elige un curso para ver sus valores.</p>
+                    ) : arancelCurso ? (
+                      <div className="mt-3 space-y-2 text-sm">
+                        <p>
+                          Matrícula · se paga hoy con tarjeta:{' '}
+                          <strong>{formatClp(arancelCurso.matricula_clp)}</strong>
+                        </p>
+                        <p>
+                          Arancel anual · en enero, al contado o en cuotas:{' '}
+                          <strong>{formatClp(arancelCurso.arancel_clp)}</strong>
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-sm text-[var(--brand-subtext)]">Valor no publicado</p>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5">
+                    <h2 className="text-lg font-bold">Ten a mano</h2>
+                    {catalogosLoading ? (
+                      <p className="mt-3 text-sm text-[var(--brand-subtext)]">Cargando requisitos...</p>
+                    ) : catalogosError ? (
+                      <div className="mt-3" role="alert">
+                        <p className="text-sm font-semibold text-[#9F3030]">{catalogosError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void cargarCatalogos()}
+                          className="mt-3 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold"
+                        >
+                          Reintentar
+                        </button>
+                      </div>
+                    ) : (
+                      <ul className="mt-3 space-y-2 text-sm">
+                        {tiposDocumento.map((documento) => (
+                          <li key={documento.codigo}>
+                            {documento.nombre}{documento.obligatorio ? '' : ' (opcional)'}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="mt-4 space-y-2 text-sm text-[var(--brand-subtext)]">
+                      <p>PDF, JPG o PNG, hasta 10 MB cada uno.</p>
+                      <p>Datos: estudiante, apoderado y un contacto de emergencia.</p>
+                      <p>Pago: tarjeta de débito o crédito (Flow).</p>
+                    </div>
+                  </section>
+
+                  <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
+                    {MINUTOS_RESERVA} minutos para terminar. Al apartar horarios tendrás {MINUTOS_RESERVA} minutos para la ficha, los documentos y el pago. Si se acaba el tiempo, los cupos se liberan.
                   </p>
-                  <p className="mt-1 text-sm">
-                    Arancel anual: <strong>{typeof arancelAnual === 'number'
-                      ? formatClp(arancelAnual)
-                      : 'No disponible'}</strong>, se paga en enero (contado o cuotas)
-                  </p>
+                </aside>
+              </div>
+            </section>
+          ) : etapa === 'pago' ? (
+            <section className="mx-auto mt-10 max-w-5xl" aria-label="Revisión y pago de matrícula">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.7fr)]">
+                <div className="space-y-5">
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h2 className="text-lg font-bold">Estudiante</h2>
+                        <dl className="mt-3 space-y-2 text-sm">
+                          <div><dt className="inline font-semibold">Nombre: </dt><dd className="inline">{ficha.estudiante_nombre || 'No informado'}</dd></div>
+                          <div><dt className="inline font-semibold">Curso: </dt><dd className="inline">{resumen?.nivel ?? nivel}</dd></div>
+                          <div><dt className="inline font-semibold">Apoderado: </dt><dd className="inline">{ficha.apoderado_nombre || 'No informado'}</dd></div>
+                        </dl>
+                      </div>
+                      {resumen?.estado === 'activa' && (
+                        <button
+                          type="button"
+                          onClick={() => setEtapa('ficha')}
+                          className="shrink-0 text-sm font-semibold text-[#1F5683] underline"
+                        >
+                          Editar ficha
+                        </button>
+                      )}
+                    </div>
+                    {resultadoEdadFicha?.estado === 'ok' && (
+                      <p className="mt-4 rounded-xl border border-[#3D7A56]/30 bg-[#3D7A56]/10 p-3 text-sm font-semibold text-[#285F45]">
+                        Edad revisada: {resultadoEdadFicha.edad} años al 31 de marzo de {ANIO_ESCOLAR_MATRICULA}, corresponde a {resumen?.nivel}.
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                    <h2 className="text-lg font-bold">Clases</h2>
+                    <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {subjects.map((subject) => {
+                        const selectedOption = (opcionesPorAsignatura[subject] ?? [])
+                          .find((option) => option.key === selecciones[subject])
+                        return (
+                          <li key={subject} className="rounded-lg bg-[#F8FBFD] p-3 text-sm">
+                            <span className="font-semibold">{subject}:</span>{' '}
+                            {selectedOption ? formatHorario(selectedOption.horario) : 'Sin selección'}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </section>
+
+                  <section className="flex items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                    <h2 className="font-bold">
+                      Documentos: {tiposDocumentoSubidos} de {tiposDocumento.length} subidos
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setEtapa('documentos')}
+                      className="shrink-0 text-sm font-semibold text-[#1F5683] underline"
+                    >
+                      Ver documentos
+                    </button>
+                  </section>
                 </div>
 
-                <div role="status" className="mt-6 rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
-                  {reserva
-                    ? `Tu reserva vence a las ${new Date(reserva.expiresAt).toLocaleTimeString('es-CL')}. Quedan ${formatTime(segundosRestantes)}. Si no completas el pago, se liberará automáticamente al vencer.`
-                    : 'No hay una reserva vigente para iniciar el pago.'}
-                </div>
-
-                <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-                  <button
-                    type="button"
-                    onClick={() => setEtapa('documentos')}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] transition-colors hover:bg-slate-50"
-                  >
-                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                    Volver a documentos
-                  </button>
+                <aside className="h-fit space-y-5 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-5 sm:p-6">
+                  <div className="flex items-center gap-3">
+                    <Clock3 className="h-5 w-5 text-[#4B8ECB]" aria-hidden="true" />
+                    <h2 className="text-lg font-bold">Pago de hoy</h2>
+                  </div>
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+                    <p>Matrícula {resumen?.nivel ?? nivel}: <strong>{resumen ? formatClp(resumen.matricula_clp) : 'Cargando valor…'}</strong></p>
+                    <p className="border-t border-slate-200 pt-3 text-base font-bold">
+                      Total hoy <span className="float-right">{resumen ? formatClp(resumen.matricula_clp) : '—'}</span>
+                    </p>
+                  </div>
+                  <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6">
+                    Arancel anual: <strong>{typeof arancelAnual === 'number' ? formatClp(arancelAnual) : 'No disponible'}</strong>, se paga en enero {ficha.forma_pago_arancel === 'cuotas' ? 'en cuotas con tarjeta de crédito' : 'al contado'} (elegido en la ficha).
+                  </p>
+                  <div role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                    {reserva
+                      ? `Tu reserva vence a las ${new Date(reserva.expiresAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Quedan ${formatTime(segundosRestantes)}.`
+                      : 'No hay una reserva vigente para iniciar el pago.'}
+                  </div>
+                  <p className="flex gap-2 text-xs leading-5 text-[var(--brand-subtext)]">
+                    <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    Pago seguro con Flow, con tarjeta de débito o crédito. Al presionar, tus cupos quedan guardados 10 minutos más y tendrás 8 para completar el pago en Flow. No cierres la ventana.
+                  </p>
+                  {actionError && etapa !== 'pago' && (
+                    <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-3 text-sm font-semibold text-[#9F3030]">
+                      {actionError}
+                    </p>
+                  )}
                   <button
                     type="button"
                     onClick={() => void iniciarPagoFlow()}
@@ -1581,36 +1954,40 @@ export default function MatriculaPage() {
                       || !puedeContinuarAPago
                       || iniciandoPago
                     }
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="w-full rounded-xl bg-[#2E6DA4] px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {iniciandoPago ? 'Conectando con Flow…' : 'Pagar con tarjeta (Flow)'}
+                    {iniciandoPago
+                      ? 'Conectando con Flow…'
+                      : `Pagar ${resumen ? formatClp(resumen.matricula_clp) : ''} con tarjeta`}
                   </button>
-                </div>
+                  <button
+                    type="button"
+                    onClick={() => setEtapa('documentos')}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] transition-colors hover:bg-slate-50"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    Volver a documentos
+                  </button>
+                </aside>
               </div>
             </section>
           ) : etapa === 'documentos' ? (
-            <section className="mx-auto mt-10 max-w-3xl" aria-labelledby="documentos-title">
+            <section className="mx-auto mt-10 max-w-5xl" aria-label="Subida de documentos">
               <div className="rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
                 <div className="flex items-start gap-4">
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#5B9CD8]/10 text-[#4B8ECB]">
                     <FileText className="h-6 w-6" aria-hidden="true" />
                   </span>
                   <div>
-                    <h2 id="documentos-title" className="text-lg font-bold">Parte 1: ficha del estudiante y apoderado</h2>
+                    <h2 className="text-lg font-bold">Sube los documentos</h2>
                     <p className="mt-2 text-sm leading-6 text-[var(--brand-subtext)]">
-                      Completa los datos para gestionar la matrícula.
+                      PDF, JPG o PNG de hasta 10 MB. Una foto clara tomada con el celular también sirve.
                     </p>
                   </div>
                 </div>
 
-                <div className="mt-6 rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
-                  {reserva
-                    ? `Reserva ${resumen?.estado ?? 'vigente'}: ${reserva.id}. Tiempo restante: ${formatTime(segundosRestantes)}. El vencimiento persistido no se reinicia al volver o recargar.`
-                    : 'No hay una reserva vigente; los cupos no están apartados.'}
-                </div>
-
                 {resumenLoading ? (
-                  <p role="status" className="mt-6 text-sm text-[var(--brand-subtext)]">Cargando la ficha guardada...</p>
+                  <p role="status" className="mt-6 text-sm text-[var(--brand-subtext)]">Cargando los documentos...</p>
                 ) : resumenError ? (
                   <div className="mt-6 rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4" role="alert">
                     <p className="text-sm font-semibold text-[#9F3030]">{resumenError}</p>
@@ -1623,135 +2000,87 @@ export default function MatriculaPage() {
                     </button>
                   </div>
                 ) : resumen ? (
-                  <form onSubmit={guardarFicha} noValidate className="mt-8 space-y-8">
-                    {resumen.estado !== 'activa' && (
-                      <p role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
-                        La reserva está en estado «{resumen.estado}». La ficha queda en solo lectura.
-                      </p>
-                    )}
-
-                    <div className="rounded-xl border border-slate-200 bg-white p-5">
-                      <p className="text-sm font-semibold">Curso al que postula</p>
-                      <p className="mt-2 rounded-lg bg-[#F8FBFD] p-3 text-sm">{resumen.nivel}</p>
+                  <div className="mt-6 space-y-6">
+                    <div className="rounded-xl border border-slate-200 bg-white p-4">
+                      <div className="flex items-center justify-between gap-4 text-sm">
+                        <p className="font-bold">{tiposDocumentoSubidos} de {tiposDocumento.length} listos</p>
+                        <p className="text-[var(--brand-subtext)]">{resumen.documentos.length} archivo(s)</p>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-label="Progreso de documentos"
+                        aria-valuemin={0}
+                        aria-valuemax={tiposDocumento.length}
+                        aria-valuenow={tiposDocumentoSubidos}
+                        className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200"
+                      >
+                        <span
+                          className="block h-full rounded-full bg-[#3D7A56] transition-[width]"
+                          style={{
+                            width: tiposDocumento.length > 0
+                              ? `${Math.round(tiposDocumentoSubidos / tiposDocumento.length * 100)}%`
+                              : '0%',
+                          }}
+                        />
+                      </div>
                     </div>
 
-                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-6">
-                      <legend className="text-lg font-bold">Estudiante</legend>
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        {renderCampoTexto('estudiante_nombre', 'Nombre completo')}
-                        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
-                          {renderCampoSeleccion('estudiante_tipo_id', 'Tipo de documento', ['RUN', 'IPE', 'PASAPORTE'])}
-                          {renderCampoTexto('estudiante_numero_id', 'Número de documento')}
-                        </div>
-                        {renderCampoTexto('estudiante_fecha_nacimiento', 'Fecha de nacimiento', 'date')}
-                        {renderCampoTexto('estudiante_nacionalidad', 'Nacionalidad')}
-                        {renderCampoTexto('estudiante_colegio_procedencia', 'Colegio de procedencia')}
-                        <div>
-                          {renderCampoTexto('estudiante_email', 'Correo electrónico', 'email')}
-                          <p className="mt-1 text-xs text-[var(--brand-subtext)]">
-                            Será su usuario para iniciar sesión. Debe ser distinto para cada estudiante.
-                          </p>
-                        </div>
+                    {catalogosLoading ? (
+                      <p role="status" className="text-sm text-[var(--brand-subtext)]">Cargando los tipos de documento...</p>
+                    ) : catalogosError ? (
+                      <div role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4">
+                        <p className="text-sm font-semibold text-[#9F3030]">{catalogosError}</p>
+                        <button
+                          type="button"
+                          onClick={() => void cargarCatalogos()}
+                          className="mt-3 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold"
+                        >
+                          Reintentar
+                        </button>
                       </div>
-                    </fieldset>
-
-                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-6">
-                      <legend className="text-lg font-bold">Apoderado</legend>
+                    ) : (
                       <div className="grid gap-4 sm:grid-cols-2">
-                        {renderCampoTexto('apoderado_nombre', 'Nombre completo')}
-                        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
-                          {renderCampoSeleccion('apoderado_tipo_id', 'Tipo de documento', ['RUN', 'IPA', 'PASAPORTE'])}
-                          {renderCampoTexto('apoderado_numero_id', 'Número de documento')}
-                        </div>
-                        {renderCampoTexto('apoderado_direccion', 'Dirección exacta')}
-                        {renderCampoTexto('apoderado_comuna', 'Comuna')}
-                        {renderCampoTexto('apoderado_email', 'Correo electrónico', 'email')}
-                        {renderCampoTexto('apoderado_telefono', 'Teléfono', 'tel')}
-                      </div>
-                      <p className="text-xs text-[var(--brand-subtext)]">
-                        Aquí llegarán el comprobante de Flow y el enlace para crear la contraseña.
-                      </p>
-                    </fieldset>
-
-                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-4">
-                      <legend className="text-lg font-bold">Contacto de emergencia adicional</legend>
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        {renderCampoTexto('emergencia_nombre', 'Nombre completo')}
-                        {renderCampoTexto('emergencia_telefono', 'Teléfono', 'tel')}
-                        {renderCampoTexto('emergencia_parentesco', 'Parentesco (opcional)', 'text', false)}
-                      </div>
-                    </fieldset>
-
-                    <div className="rounded-xl border border-slate-200 bg-white p-5">
-                      <h3 className="font-bold">Parte 2: documentos obligatorios</h3>
-                      <p className="mt-2 text-sm text-[var(--brand-subtext)]">
-                        Para continuar al pago debes adjuntar los documentos obligatorios. Se aceptan PDF, JPG o PNG de máximo 10 MB.
-                      </p>
-                      <div className="mt-4 space-y-4">
                         {tiposDocumento.map((tipo) => {
-                          const archivos = resumen.documentos
-                            .filter((documento) => documento.tipo === tipo.codigo)
+                          const archivos = resumen.documentos.filter((documento) => documento.tipo === tipo.codigo)
                           const limiteAlcanzado = archivos.length >= tipo.max_archivos
+                          const subiendo = subiendoTipoDocumento === tipo.codigo
+                          const bloqueado = fichaSoloLectura
+                            || limiteAlcanzado
+                            || subiendoTipoDocumento !== null
+                            || eliminandoDocumentoId !== null
+
                           return (
-                            <article key={tipo.codigo} className="rounded-xl border border-slate-200 bg-[#F8FBFD] p-4">
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <article key={tipo.codigo} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4">
+                              <div className="flex items-start justify-between gap-3">
                                 <div>
-                                  <h4 className="font-semibold">
-                                    {tipo.nombre}
-                                  </h4>
+                                  <h3 className="font-bold">{tipo.nombre}</h3>
                                   {tipo.ayuda && (
                                     <p className="mt-1 text-sm text-[var(--brand-subtext)]">{tipo.ayuda}</p>
                                   )}
-                                  <p className="mt-1 text-xs text-[var(--brand-subtext)]">
-                                    Archivos: {archivos.length} de {tipo.max_archivos}
-                                  </p>
                                 </div>
-                                <div className="shrink-0">
-                                  <input
-                                    ref={(element) => {
-                                      inputsDocumentoRef.current[tipo.codigo] = element
-                                    }}
-                                    type="file"
-                                    accept="application/pdf,image/jpeg,image/png"
-                                    className="sr-only"
-                                    aria-label={tipo.obligatorio
-                                      ? `${tipo.nombre} (obligatorio)`
-                                      : tipo.nombre}
-                                    aria-required={tipo.obligatorio}
-                                    disabled={
-                                      fichaSoloLectura
-                                      || limiteAlcanzado
-                                      || subiendoTipoDocumento !== null
-                                      || eliminandoDocumentoId !== null
-                                    }
-                                    onChange={(event) => {
-                                      const file = event.target.files?.[0]
-                                      event.target.value = ''
-                                      if (file) void subirDocumento(tipo, file)
-                                    }}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => inputsDocumentoRef.current[tipo.codigo]?.click()}
-                                    disabled={
-                                      fichaSoloLectura
-                                      || limiteAlcanzado
-                                      || subiendoTipoDocumento !== null
-                                      || eliminandoDocumentoId !== null
-                                    }
-                                    className="rounded-lg bg-[#5B9CD8] px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                                  >
-                                    {subiendoTipoDocumento === tipo.codigo ? 'Subiendo…' : 'Subir archivo'}
-                                  </button>
-                                </div>
+                                <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${
+                                  tipo.obligatorio
+                                    ? 'bg-[#F5D372]/30 text-[#5D4800]'
+                                    : 'bg-slate-100 text-[#44556B]'
+                                }`}>
+                                  {tipo.obligatorio ? 'Obligatorio' : 'Opcional'}
+                                </span>
                               </div>
+                              <p className="mt-2 text-xs text-[var(--brand-subtext)]">
+                                Hasta {tipo.max_archivos} archivo{tipo.max_archivos === 1 ? '' : 's'}
+                              </p>
+                              <p className={`mt-3 text-sm font-semibold ${
+                                subiendo ? 'text-[#1F5683]' : archivos.length > 0 ? 'text-[#285F45]' : 'text-[#44556B]'
+                              }`} role={subiendo ? 'status' : undefined}>
+                                {subiendo ? 'Subiendo…' : archivos.length > 0 ? 'Listo' : 'Pendiente'}
+                              </p>
 
                               {archivos.length > 0 ? (
-                                <ul className="mt-4 space-y-2">
+                                <ul className="mt-3 space-y-2">
                                   {archivos.map((documento) => (
                                     <li
                                       key={documento.id}
-                                      className="flex flex-col gap-2 rounded-lg bg-white p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+                                      className="flex flex-col gap-2 rounded-lg bg-[#F8FBFD] p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
                                     >
                                       <span className="min-w-0 break-all">
                                         {documento.nombre_original}
@@ -1762,11 +2091,7 @@ export default function MatriculaPage() {
                                       <button
                                         type="button"
                                         onClick={() => void quitarDocumento(documento)}
-                                        disabled={
-                                          fichaSoloLectura
-                                          || subiendoTipoDocumento !== null
-                                          || eliminandoDocumentoId !== null
-                                        }
+                                        disabled={fichaSoloLectura || subiendoTipoDocumento !== null || eliminandoDocumentoId !== null}
                                         className="shrink-0 rounded-lg border border-[#E96A6A]/40 px-3 py-1.5 text-xs font-bold text-[#9F3030] disabled:cursor-not-allowed disabled:opacity-50"
                                       >
                                         {eliminandoDocumentoId === documento.id ? 'Quitando…' : 'Quitar'}
@@ -1778,6 +2103,57 @@ export default function MatriculaPage() {
                                 <p className="mt-3 text-sm text-[var(--brand-subtext)]">Aún no hay archivos subidos.</p>
                               )}
 
+                              <div className="mt-auto flex flex-wrap gap-2 pt-4">
+                                <input
+                                  ref={(element) => {
+                                    inputsDocumentoRef.current[tipo.codigo] = element
+                                  }}
+                                  type="file"
+                                  accept="application/pdf,image/jpeg,image/png"
+                                  className="sr-only"
+                                  aria-label={`Subir archivo para ${tipo.nombre}`}
+                                  aria-required={tipo.obligatorio}
+                                  disabled={bloqueado}
+                                  onChange={(event) => {
+                                    const file = event.target.files?.[0]
+                                    event.target.value = ''
+                                    if (file) void subirDocumento(tipo, file)
+                                  }}
+                                />
+                                <input
+                                  ref={(element) => {
+                                    inputsCamaraDocumentoRef.current[tipo.codigo] = element
+                                  }}
+                                  type="file"
+                                  accept="image/jpeg,image/png"
+                                  capture="environment"
+                                  className="sr-only"
+                                  aria-label={`Tomar foto para ${tipo.nombre}`}
+                                  disabled={bloqueado}
+                                  onChange={(event) => {
+                                    const file = event.target.files?.[0]
+                                    event.target.value = ''
+                                    if (file) void subirDocumento(tipo, file)
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => inputsDocumentoRef.current[tipo.codigo]?.click()}
+                                  disabled={bloqueado}
+                                  className="rounded-lg bg-[#2E6DA4] px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {subiendo ? 'Subiendo…' : 'Subir archivo'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => inputsCamaraDocumentoRef.current[tipo.codigo]?.click()}
+                                  disabled={bloqueado}
+                                  className="rounded-lg border border-[#2E6DA4] bg-white px-4 py-2 text-sm font-bold text-[#1F5683] transition-colors hover:bg-[#EAF2F8] disabled:cursor-not-allowed disabled:opacity-50 sm:hidden"
+                                >
+                                  <Camera className="mr-1 inline h-4 w-4" aria-hidden="true" />
+                                  Tomar foto
+                                </button>
+                              </div>
                               {erroresDocumento[tipo.codigo] && (
                                 <p role="alert" className="mt-3 text-sm font-semibold text-[#9F3030]">
                                   {erroresDocumento[tipo.codigo]}
@@ -1792,33 +2168,9 @@ export default function MatriculaPage() {
                           )
                         })}
                       </div>
-                    </div>
+                    )}
 
-                    <fieldset disabled={fichaSoloLectura || guardandoFicha}>
-                      <legend className="text-lg font-bold">Arancel anual (se paga en enero)</legend>
-                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                        {[
-                          { value: 'contado', label: 'Al contado' },
-                          { value: 'cuotas', label: 'En cuotas con tarjeta de crédito' },
-                        ].map((option) => (
-                          <label key={option.value} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-                            <input
-                              type="radio"
-                              name="forma_pago_arancel"
-                              value={option.value}
-                              checked={ficha.forma_pago_arancel === option.value}
-                              onChange={(event) => actualizarCampoFicha('forma_pago_arancel', event.target.value)}
-                            />
-                            {option.label}
-                          </label>
-                        ))}
-                      </div>
-                      {errorFicha?.campo === 'forma_pago_arancel' && (
-                        <p className="mt-2 text-xs font-medium text-[#9F3030]">{errorFicha.mensaje}</p>
-                      )}
-                    </fieldset>
-
-                    <div>
+                    <div className="rounded-xl border border-slate-200 bg-white p-5">
                       <label className="flex items-start gap-3 text-sm leading-6">
                         <input
                           type="checkbox"
@@ -1842,7 +2194,7 @@ export default function MatriculaPage() {
                               event.preventDefault()
                               setTerminosAbierto(true)
                             }}
-                            className="font-semibold text-[#4B8ECB] underline"
+                            className="font-semibold text-[#1F5683] underline"
                           >
                             Términos y Condiciones
                           </button>{' '}
@@ -1870,44 +2222,215 @@ export default function MatriculaPage() {
                       )}
                     </div>
 
-                    {errorFicha && (
-                      <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
-                        {errorFicha.mensaje}
-                      </p>
-                    )}
                     {mensajeFicha && (
                       <p role="status" className="rounded-xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm font-semibold">
                         {mensajeFicha}
                       </p>
                     )}
+                    {errorFicha && errorFicha.campo === null && (
+                      <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
+                        {errorFicha.mensaje}
+                      </p>
+                    )}
 
-                    {!puedeContinuarAPago && (
-                      <div role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
-                        <p className="font-semibold">Para habilitar «Continuar a pago»:</p>
-                        <ul className="mt-2 list-disc space-y-1 pl-5">
-                          {motivosBloqueoPago.map((motivo) => <li key={motivo}>{motivo}</li>)}
-                        </ul>
-                        {documentosObligatoriosFaltantes.length > 0 && (
-                          <p className="mt-2">Adjunta todos los documentos obligatorios para continuar a Flow.</p>
-                        )}
-                      </div>
+                    {!puedeContinuarDesdeDocumentos && (
+                      <p role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                        {documentosObligatoriosFaltantes.length > 0
+                          ? `Falta: ${documentosObligatoriosFaltantes.map(({ nombre }) => nombre).join(', ')}.`
+                          : camposFichaPendientes.length > 0
+                            ? (
+                                <>
+                                  Falta completar la ficha.{' '}
+                                  <button
+                                    type="button"
+                                    onClick={() => setEtapa('ficha')}
+                                    className="font-semibold text-[#1F5683] underline"
+                                  >
+                                    Volver a la ficha
+                                  </button>
+                                </>
+                              )
+                            : !ficha.consentimiento
+                              ? 'Falta: aceptar los Términos y Condiciones.'
+                              : fichaPendienteGuardar
+                                ? (
+                                    <>
+                                      Falta guardar la ficha.{' '}
+                                      <button
+                                        type="button"
+                                        onClick={() => setEtapa('ficha')}
+                                        className="font-semibold text-[#1F5683] underline"
+                                      >
+                                        Volver a la ficha
+                                      </button>
+                                    </>
+                                  )
+                                : 'No se puede continuar mientras la reserva no esté activa.'}
+                      </p>
                     )}
 
                     <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
                       <button
-                        type="submit"
-                        disabled={fichaSoloLectura || guardandoFicha || !fichaModificada}
-                        className="rounded-xl border border-[#5B9CD8] bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] disabled:cursor-not-allowed disabled:opacity-50"
+                        type="button"
+                        onClick={() => setEtapa('ficha')}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] transition-colors hover:bg-slate-50"
                       >
-                        {guardandoFicha ? 'Guardando...' : 'Guardar ficha'}
+                        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        Volver a la ficha
                       </button>
                       <button
                         type="button"
-                        onClick={continuarAPago}
-                        disabled={!puedeContinuarAPago || resumenLoading}
-                        className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => void avanzarDesdeDocumentos()}
+                        disabled={!puedeContinuarDesdeDocumentos || guardandoFicha}
+                        className="rounded-xl bg-[#2E6DA4] px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Continuar a pago
+                        {guardandoFicha ? 'Guardando…' : 'Continuar al pago'}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </section>
+          ) : etapa === 'ficha' ? (
+            <section className="mx-auto mt-10 max-w-5xl" aria-labelledby="ficha-title">
+              <div className="rounded-2xl border border-slate-200 bg-[#F8FBFD] p-6 sm:p-8">
+                <div className="flex items-start gap-4">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#5B9CD8]/10 text-[#4B8ECB]">
+                    <FileText className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 id="ficha-title" className="text-lg font-bold">Ficha del estudiante y apoderado</h2>
+                    <p className="mt-2 text-sm leading-6 text-[var(--brand-subtext)]">
+                      Todos los campos son obligatorios salvo los que dicen “opcional”. Si recargas la página, lo guardado y el tiempo se mantienen.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                  {reserva
+                    ? `Tus cupos están apartados hasta las ${new Date(reserva.expiresAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Si recargas la página, lo guardado y el tiempo se mantienen.`
+                    : 'No hay una reserva vigente; los cupos no están apartados.'}
+                </div>
+
+                <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
+                  <div>
+                {resumenLoading ? (
+                  <p role="status" className="mt-6 text-sm text-[var(--brand-subtext)]">Cargando la ficha guardada...</p>
+                ) : resumenError ? (
+                  <div className="mt-6 rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4" role="alert">
+                    <p className="text-sm font-semibold text-[#9F3030]">{resumenError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setResumenRefresh((current) => current + 1)}
+                      className="mt-3 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold"
+                    >
+                      Reintentar
+                    </button>
+                  </div>
+                ) : resumen ? (
+                  <form onSubmit={avanzarDesdeFicha} className="space-y-5">
+                    {resumen.estado !== 'activa' && (
+                      <p role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                        La reserva está en estado «{resumen.estado}». La ficha queda en solo lectura.
+                      </p>
+                    )}
+
+                    <div className="rounded-xl border border-slate-200 bg-white p-5">
+                      <p className="text-sm font-semibold">Curso al que postula</p>
+                      <p className="mt-2 rounded-lg bg-[#F8FBFD] p-3 text-sm">{resumen.nivel}</p>
+                    </div>
+
+                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
+                      <legend className="text-lg font-bold">Estudiante</legend>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {renderCampoTexto('estudiante_nombre', 'Nombre completo')}
+                        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
+                          {renderCampoSeleccion('estudiante_tipo_id', 'Tipo de documento', ['RUN', 'IPE', 'PASAPORTE'])}
+                          {renderCampoTexto('estudiante_numero_id', 'Número de documento')}
+                        </div>
+                        {renderCampoTexto('estudiante_fecha_nacimiento', 'Fecha de nacimiento', 'date')}
+                        {renderCampoTexto('estudiante_nacionalidad', 'Nacionalidad')}
+                        {renderCampoTexto('estudiante_colegio_procedencia', 'Colegio de procedencia')}
+                        <div>
+                          {renderCampoTexto('estudiante_email', 'Correo electrónico', 'email')}
+                          <p className="mt-1 text-xs text-[var(--brand-subtext)]">
+                            Será su usuario para iniciar sesión. Debe ser distinto para cada estudiante.
+                          </p>
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-6 rounded-xl border border-slate-200 bg-white p-5">
+                      <legend className="text-lg font-bold">Apoderado</legend>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {renderCampoTexto('apoderado_nombre', 'Nombre completo')}
+                        <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] gap-3">
+                          {renderCampoSeleccion('apoderado_tipo_id', 'Tipo de documento', ['RUN', 'IPA', 'PASAPORTE'])}
+                          {renderCampoTexto('apoderado_numero_id', 'Número de documento')}
+                        </div>
+                        {renderCampoTexto('apoderado_direccion', 'Dirección exacta')}
+                        {renderCampoTexto('apoderado_comuna', 'Comuna')}
+                        {renderCampoTexto('apoderado_email', 'Correo electrónico', 'email')}
+                        {renderCampoTexto('apoderado_telefono', 'Teléfono', 'tel')}
+                      </div>
+                      <p className="text-xs text-[var(--brand-subtext)]">
+                        Aquí llegarán el comprobante de Flow y el enlace para crear la contraseña.
+                      </p>
+                    </fieldset>
+
+                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+                      <legend className="text-lg font-bold">Contacto de emergencia</legend>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {renderCampoTexto('emergencia_nombre', 'Nombre completo')}
+                        {renderCampoTexto('emergencia_telefono', 'Teléfono', 'tel')}
+                        {renderCampoTexto('emergencia_parentesco', 'Parentesco (opcional)', 'text', false)}
+                      </div>
+                    </fieldset>
+
+                    <fieldset disabled={fichaSoloLectura || guardandoFicha} className="rounded-xl border border-slate-200 bg-white p-5">
+                      <legend className="text-lg font-bold">Arancel anual · se paga en enero</legend>
+                      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                        {[
+                          { value: 'contado', label: 'Al contado' },
+                          { value: 'cuotas', label: 'En cuotas con tarjeta de crédito' },
+                        ].map((option) => (
+                          <label
+                            key={option.value}
+                            className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 text-sm ${
+                              ficha.forma_pago_arancel === option.value
+                                ? 'border-[#2E6DA4] bg-[#EAF2F8]'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="forma_pago_arancel"
+                              value={option.value}
+                              checked={ficha.forma_pago_arancel === option.value}
+                              onChange={(event) => actualizarCampoFicha('forma_pago_arancel', event.target.value)}
+                            />
+                            {option.label}
+                          </label>
+                        ))}
+                      </div>
+                      {errorFicha?.campo === 'forma_pago_arancel' && (
+                        <p className="mt-2 text-xs font-medium text-[#9F3030]">{errorFicha.mensaje}</p>
+                      )}
+                    </fieldset>
+
+                    {errorFicha && errorFicha.campo === null && (
+                      <p role="alert" className="rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
+                        {errorFicha.mensaje}
+                      </p>
+                    )}
+
+                    <div className="flex flex-col gap-3">
+                      <button
+                        type="submit"
+                        disabled={fichaSoloLectura}
+                        className="rounded-xl bg-[#2E6DA4] px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Guardar y continuar
                       </button>
                     </div>
                   </form>
@@ -1930,70 +2453,72 @@ export default function MatriculaPage() {
                         className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E96A6A]/40 px-5 py-3 text-sm font-bold text-[#9F3030] transition-colors hover:bg-[#E96A6A]/10"
                       >
                         <X className="h-4 w-4" aria-hidden="true" />
-                        Cancelar
+                        Cancelar matrícula y liberar los cupos
                       </button>
                     )}
                   </div>
                 </div>
-              </div>
 
-              <div className="mt-6 rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-bold">Resumen de horarios elegidos</h3>
-                <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {subjects.map((subject) => {
-                    const selectedKey = selecciones[subject]
-                    const selectedOption = (opcionesPorAsignatura[subject] ?? [])
-                      .find((option) => option.key === selectedKey)
-                    return (
-                      <li key={subject} className="rounded-lg bg-[#F8FBFD] p-3 text-sm">
-                        <span className="font-semibold">{subject}:</span>{' '}
-                        {selectedOption?.horario ?? 'Sin selección'}
-                      </li>
-                    )
-                  })}
-                </ul>
+                  </div>
+                  <aside className="h-fit space-y-4 rounded-2xl border border-slate-200 bg-white p-5 lg:sticky lg:top-6">
+                    <h3 className="text-lg font-bold">Tu selección</h3>
+                    <p className="text-sm"><span className="font-semibold">Curso:</span> {resumen?.nivel ?? nivel}</p>
+                    <ul className="space-y-2">
+                      {subjects.map((subject) => {
+                        const selectedOption = (opcionesPorAsignatura[subject] ?? [])
+                          .find((option) => option.key === selecciones[subject])
+                        return (
+                          <li key={subject} className="rounded-lg bg-[#F8FBFD] p-3 text-sm">
+                            <span className="font-semibold">{subject}:</span>{' '}
+                            {selectedOption ? formatHorario(selectedOption.horario) : 'Sin selección'}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
+                      {reserva
+                        ? `Tus cupos están apartados hasta las ${new Date(reserva.expiresAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Si se acaba el tiempo, se liberan y puedes empezar de nuevo.`
+                        : 'No hay una reserva vigente; los cupos no están apartados.'}
+                    </p>
+                  </aside>
+                </div>
               </div>
             </section>
-          ) : (
-            <>
-              <div className="mx-auto mt-10 max-w-sm">
-                <label htmlFor="nivel" className="mb-2 block text-sm font-bold">
-                  Nivel del estudiante
-                </label>
-                <select
-                  id="nivel"
-                  value={nivel}
-                  onChange={(event) => seleccionarNivel(event.target.value)}
-                  disabled={Boolean(reserva) || recuperandoReserva}
-                  className="w-full rounded-xl border border-slate-300 bg-[#F8FBFD] p-3 text-sm"
-                >
-                  {niveles.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </div>
-
+          ) : etapa === 'seleccion' ? (
+            <section className="mx-auto mt-10 max-w-5xl pb-24 sm:pb-0" aria-labelledby="horarios-title">
               {(reserva || recuperandoReserva) && (
-                <p role="status" className="mx-auto mt-4 max-w-2xl rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
-                  Volver conserva la reserva y su TTL. Para cambiar horarios, cancela esta reserva y comienza otra; el sistema no tiene una operación que cambie sus bloques manteniendo el mismo vencimiento.
+                <p role="status" className="mb-6 rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
+                  Para cambiar horarios hay que cancelar esta reserva y empezar de nuevo.
                 </p>
               )}
 
-              <div className="mt-10 space-y-8">
+              <div className="grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
+                <div className="space-y-5">
+                  <h2 id="horarios-title" className="sr-only">Horarios por asignatura</h2>
                 {subjects.map((subject) => {
                   const options = opcionesPorAsignatura[subject] ?? []
+                  const eligioAsignatura = Boolean(selecciones[subject])
 
                   return (
-                    <fieldset key={subject} className="border-t border-slate-200 pt-6">
-                      <legend className="px-2 text-lg font-bold">{subject}</legend>
+                    <article key={subject} className="rounded-2xl border border-slate-200 bg-[#F8FBFD] p-5">
+                      <div className="flex items-center justify-between gap-3">
+                        <h3 className="text-lg font-bold">{subject}</h3>
+                        <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
+                          eligioAsignatura ? 'bg-[#3D7A56]/10 text-[#285F45]' : 'bg-slate-100 text-[#44556B]'
+                        }`}>
+                          {eligioAsignatura ? 'Elegido' : 'Falta elegir'}
+                        </span>
+                      </div>
                       {options.length === 0 ? (
                         <p className="mt-3 rounded-xl bg-[#F8FBFD] p-4 text-sm text-[var(--brand-subtext)]">
                           No hay horarios publicados para esta asignatura y nivel.
                         </p>
                       ) : (
-                        <div role="radiogroup" className="mt-4 grid gap-3 md:grid-cols-2">
+                        <div role="radiogroup" aria-label={`Horarios de ${subject}`} className="mt-4 grid gap-3 md:grid-cols-2">
                           {options.map((option) => {
                             const full = option.cuposDisponibles === 0
                             const selected = selecciones[subject] === option.key
-                            const horarioYaSeleccionado = !selected && subjects.some((otherSubject) => {
+                            const asignaturaEnCruce = !selected && subjects.find((otherSubject) => {
                               if (otherSubject === subject) return false
 
                               const selectedOption = (opcionesPorAsignatura[otherSubject] ?? [])
@@ -2009,7 +2534,7 @@ export default function MatriculaPage() {
                                 role="radio"
                                 key={option.key}
                                 aria-checked={selected}
-                                disabled={Boolean(reserva) || recuperandoReserva || (full && !selected) || horarioYaSeleccionado}
+                                disabled={Boolean(reserva) || recuperandoReserva || (!selected && (full || Boolean(asignaturaEnCruce)))}
                                 onClick={() => {
                                   setSelecciones((current) => {
                                     if (current[subject] === option.key) {
@@ -2023,11 +2548,11 @@ export default function MatriculaPage() {
                                   setNotice(null)
                                   setActionError(null)
                                 }}
-                                className={`flex cursor-pointer gap-3 rounded-2xl border p-4 text-left transition-colors ${
+                                className={`flex cursor-pointer gap-3 rounded-xl border p-4 text-left transition-colors ${
                                   selected
                                     ? 'border-[#4B8ECB] bg-[#5B9CD8]/10'
                                     : 'border-slate-200 hover:border-[#5B9CD8]/60'
-                                } ${(Boolean(reserva) || recuperandoReserva || ((full || horarioYaSeleccionado) && !selected)) ? 'cursor-not-allowed opacity-70' : ''}`}
+                                } ${(Boolean(reserva) || recuperandoReserva || (!selected && (full || Boolean(asignaturaEnCruce)))) ? 'cursor-not-allowed opacity-70' : ''}`}
                               >
                                 <span
                                   aria-hidden="true"
@@ -2038,91 +2563,118 @@ export default function MatriculaPage() {
                                   {selected && <span className="h-2 w-2 rounded-full bg-[#4B8ECB]" />}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <span className="block font-semibold">{option.horario}</span>
-                                  <span className={`mt-2 block text-xs font-semibold ${full ? 'text-[#9F3030]' : 'text-[#3D7A56]'}`}>
-                                    Quedan {option.cuposDisponibles} cupos libres
+                                  <span className="block font-semibold">{formatHorario(option.horario)}</span>
+                                  <span className={`mt-2 block text-xs font-semibold ${
+                                    full || asignaturaEnCruce ? 'text-[#9F3030]' : 'text-[#3D7A56]'
+                                  }`}>
+                                    {full
+                                      ? 'Sin cupos'
+                                      : asignaturaEnCruce
+                                        ? `Se cruza con ${asignaturaEnCruce}`
+                                        : `Quedan ${option.cuposDisponibles} cupos libres`}
                                   </span>
-                                  <span className="mt-1 block text-xs text-[var(--brand-subtext)]">
-                                    Cupos calculados al momento; se vuelven a validar al reservar.
-                                  </span>
-                                  {horarioYaSeleccionado && (
-                                    <span className="mt-1 block text-xs text-[#9F3030]">
-                                      Este horario se cruza con otro ramo seleccionado.
-                                    </span>
-                                  )}
-                                  {full && (
-                                    <span className="mt-1 block text-xs text-[var(--brand-subtext)]">
-                                      Puedes volver a revisar en 5 a 10 minutos; no se garantiza que se libere un cupo.
-                                    </span>
-                                  )}
                                 </span>
                               </button>
                             )
                           })}
                         </div>
                       )}
-                    </fieldset>
+                    </article>
                   )
                 })}
               </div>
 
-              <div className="mt-10 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-5">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-sm text-[var(--brand-subtext)]">
-                    Asignaturas seleccionadas: <strong className="text-[#1A2C42]">{Object.keys(selecciones).length} de {subjects.length}</strong>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={confirmarSeleccion}
-                    disabled={!seleccionCompleta || creatingReservation}
-                    className="rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
+                <aside className="h-fit space-y-5 rounded-2xl border border-slate-200 bg-[#F8FBFD] p-5 lg:sticky lg:top-6">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-lg font-bold">Tu semana</h2>
+                    <p className="text-sm font-bold text-[#1A2C42]">{cantidadSeleccionada} de 5</p>
+                  </div>
+                  <div
+                    aria-label={`${cantidadSeleccionada} de 5 asignaturas elegidas`}
+                    className="flex gap-1.5"
                   >
-                    {creatingReservation
-                      ? 'Creando reserva...'
-                      : reserva
-                        ? 'Volver a documentos'
-                        : recuperandoReserva
-                          ? 'Recuperar reserva'
-                          : 'Reservar y continuar'}
-                  </button>
-                </div>
-                <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-                  <Link
-                    href="/"
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] transition-colors hover:bg-slate-50"
-                  >
-                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                    Volver al inicio
-                  </Link>
-                  {!reserva && !recuperandoReserva && (
-                    <button
-                      type="button"
-                      onClick={() => setEtapa('requisitos')}
-                      className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-[#1A2C42] transition-colors hover:bg-slate-50"
-                    >
-                      Volver a requisitos
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={cancelarProceso}
-                    disabled={Object.keys(selecciones).length === 0 || creatingReservation}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E96A6A]/40 px-5 py-3 text-sm font-bold text-[#9F3030] transition-colors hover:bg-[#E96A6A]/10 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                    {reserva || recuperandoReserva ? 'Cancelar reserva' : 'Cancelar selección'}
-                  </button>
-                </div>
-                {notice && (
-                  <p role="status" className="mt-4 rounded-xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm">
-                    <Clock3 className="mr-2 inline h-4 w-4" aria-hidden="true" />
-                    {notice}
-                  </p>
-                )}
-              </div>
-            </>
-          )}
+                    {subjects.map((subject, indice) => (
+                      <span
+                        key={subject}
+                        aria-hidden="true"
+                        className={`h-1.5 flex-1 rounded-full ${
+                          indice < cantidadSeleccionada ? 'bg-[#3D7A56]' : 'bg-slate-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
 
+                  <div className="space-y-3">
+                    {diasSemana.map((dia) => {
+                      const horariosDelDia = horariosPorDia.get(dia.clave) ?? []
+                      return (
+                        <section key={dia.clave} className="rounded-xl bg-white p-3">
+                          <h3 className="text-sm font-bold">{dia.nombre}</h3>
+                          {horariosDelDia.length === 0 ? (
+                            <p className="mt-1 text-xs text-[var(--brand-subtext)]">Sin clases</p>
+                          ) : (
+                            <ul className="mt-2 space-y-2">
+                              {horariosDelDia.map((horario) => (
+                                <li key={`${horario.asignatura}-${horario.horario}`} className="text-xs">
+                                  <span className="font-semibold">{horario.asignatura}</span>
+                                  <span className="mt-0.5 block text-[var(--brand-subtext)]">
+                                    {formatHorario(horario.horario)}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </section>
+                      )
+                    })}
+                  </div>
+
+                  <p className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm leading-6">
+                    Al apartar, los cupos quedan guardados por {MINUTOS_RESERVA} minutos para completar la ficha, los documentos y el pago.
+                  </p>
+                  {botonPrincipalSeleccion()}
+                </aside>
+              </div>
+
+              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+                {!reserva && !recuperandoReserva && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError(null)
+                      setEtapa('curso')
+                    }}
+                    className="text-sm font-semibold text-[#1F5683] underline underline-offset-2"
+                  >
+                    Cambiar curso o fecha
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={cancelarProceso}
+                  disabled={cantidadSeleccionada === 0 || creatingReservation}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E96A6A]/40 px-5 py-3 text-sm font-bold text-[#9F3030] transition-colors hover:bg-[#E96A6A]/10 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  {reserva || recuperandoReserva ? 'Cancelar reserva' : 'Cancelar selección'}
+                </button>
+              </div>
+
+              <div className="sticky bottom-0 z-20 -mx-6 mt-6 space-y-2 border-t border-slate-200 bg-white/95 px-6 py-4 shadow-[0_-8px_24px_rgba(26,44,66,0.12)] backdrop-blur sm:hidden">
+                <p className="text-center text-sm font-semibold">
+                  {cantidadSeleccionada} de 5 elegidas
+                </p>
+                {botonPrincipalSeleccion()}
+              </div>
+            </section>
+          ) : null}
+
+          {notice && etapa !== 'confirmada' && (
+            <p role="status" className="mx-auto mt-6 max-w-3xl rounded-xl border border-[#5B9CD8]/30 bg-[#5B9CD8]/10 p-4 text-sm">
+              <Clock3 className="mr-2 inline h-4 w-4" aria-hidden="true" />
+              {notice}
+            </p>
+          )}
           {actionError && (
             <p role="alert" className="mx-auto mt-6 max-w-3xl rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-semibold text-[#9F3030]">
               {actionError}
@@ -2139,11 +2691,17 @@ export default function MatriculaPage() {
             >
               Ir a contacto
             </Link>
+            <p className="mt-4 text-sm text-[var(--brand-subtext)]">
+              ¿Tuviste un problema?{' '}
+              <Link href="/soporte" className="font-semibold text-[#1F5683] underline underline-offset-2">
+                Reportar un problema
+              </Link>
+            </p>
           </div>
         </section>
 
         <p className="py-6 text-center text-xs text-[var(--brand-subtext)]">
-          © 2027 Escuela Virtual Escencia
+          © {currentYear ?? ''} Colegio Virtual Esencia
         </p>
       </div>
     </main>

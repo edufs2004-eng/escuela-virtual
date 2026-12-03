@@ -4,7 +4,7 @@ import { esUuid } from '@/lib/server/matricula-reservas'
 import ResultadoPagoClient from './ResultadoPagoClient'
 
 export const metadata: Metadata = {
-  title: 'Resultado del pago | Escuela Virtual Escencia',
+  title: 'Resultado del pago | Colegio Virtual Esencia',
   description: 'Consulta el estado del pago de matrícula.',
 }
 

@@ -636,6 +636,12 @@ export default function Home() {
               Visita nuestras redes sociales o déjanos tus datos y nuestro equipo administrativo se pondrá en contacto
               contigo a la brevedad.
             </p>
+            <p className="text-sm text-slate-200">
+              ¿Tuviste un problema con tu matrícula o tu pago?{' '}
+              <Link href="/soporte" className="font-semibold text-[#F5D372] underline underline-offset-4 transition-colors hover:text-white">
+                Reporta un problema
+              </Link>
+            </p>
           </div>
 
           <BotonesRedes />

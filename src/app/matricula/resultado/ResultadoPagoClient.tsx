@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Clock3, LockKeyhole, RefreshCw, ShieldAlert } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
+import PasosMatricula from '@/components/matricula/PasosMatricula'
 
 const MATRICULA_FLOW_STORAGE_KEY = 'escencia-matricula-flow'
 const MATRICULA_PENDING_STORAGE_KEY = 'escencia-matricula-pending'
@@ -23,6 +24,10 @@ const ESTADOS_PAGO = [
 ] as const
 
 type EstadoPago = typeof ESTADOS_PAGO[number]
+
+function hrefSoporte(motivo: 'pago' | 'contrasena' | 'otro', pagoId: string | null) {
+  return `/soporte?motivo=${motivo}${pagoId ? `&pago=${encodeURIComponent(pagoId)}` : ''}`
+}
 
 interface EstadoPagoResponse {
   estado: EstadoPago
@@ -507,13 +512,18 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
   } else if (status === 'requiere_revision') {
     message = 'Recibimos tu pago, pero necesitamos revisarlo. Te contactaremos.'
   } else if (status === 'devuelto') {
-    message = 'Este pago fue devuelto. Si tienes dudas, contacta al colegio.'
+    message = 'Este pago fue devuelto. Si tienes dudas,'
   } else if (status === 'error_creacion') {
     message = 'No pudimos iniciar el pago. Vuelve a la matrícula para intentarlo nuevamente.'
   }
 
   return (
     <main className="min-h-screen bg-[#EAF2F8] px-4 py-10 text-[#1A2C42] sm:px-6 lg:px-8">
+      {paymentApproved && (
+        <div className="mx-auto max-w-2xl">
+          <PasosMatricula actual={6} />
+        </div>
+      )}
       <section className="mx-auto mt-12 max-w-2xl rounded-3xl bg-white p-6 shadow-sm sm:p-10">
         <div className="flex flex-col items-center text-center">
           {icon}
@@ -521,9 +531,29 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           <p role="status" aria-live="polite" className="mt-5 text-base leading-7">
             {message}
             {paymentApproved && accountState === 'unavailable' && (
-              <> <Link href="/#contacto" className="font-semibold text-[#4B8ECB] underline">contacto del colegio</Link>.</>
+              <> <Link href={hrefSoporte('contrasena', pagoId)} className="font-semibold text-[#4B8ECB] underline">soporte del colegio</Link>.</>
+            )}
+            {status === 'devuelto' && (
+              <> <Link href={hrefSoporte('otro', pagoId)} className="font-semibold text-[#4B8ECB] underline">contacta al colegio</Link>.</>
             )}
           </p>
+
+          {(status === 'rechazado' || status === 'anulado' || status === 'error_creacion') && (
+            <p className="mt-3 text-sm leading-6">
+              ¿Se descontó dinero o algo falló?{' '}
+              <Link href={hrefSoporte('pago', pagoId)} className="font-semibold text-[#1F5683] underline">
+                Reporta un problema
+              </Link>
+            </p>
+          )}
+
+          {paymentApproved && accountState === 'error' && (
+            <p className="mt-3 text-sm leading-6">
+              <Link href={hrefSoporte('contrasena', pagoId)} className="font-semibold text-[#1F5683] underline">
+                Reporta un problema
+              </Link>
+            </p>
+          )}
 
           {(checking || accountState === 'loading') && (
             <p className="mt-5 inline-flex items-center gap-2 text-sm text-[var(--brand-subtext)]">
@@ -541,7 +571,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           {paymentApproved && accountState === 'retracto' && (
             <form onSubmit={guardarRetracto} className="mt-8 w-full max-w-md space-y-5 text-left">
               <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Paso 1 de 2 · Datos para devoluciones
+                Paso 6.1 · Datos para devoluciones
               </p>
               <h2 className="text-center text-xl font-bold">Datos para devoluciones</h2>
               <p className="text-sm leading-6 text-slate-700">
@@ -709,7 +739,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
               <button
                 type="submit"
                 disabled={submittingRetracto}
-                className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-[#2E6DA4] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submittingRetracto ? 'Guardando…' : 'Guardar y continuar'}
               </button>
@@ -719,7 +749,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           {paymentApproved && accountState === 'form' && (
             <form onSubmit={crearContrasena} className="mt-8 w-full max-w-md space-y-5 text-left">
               <p className="text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Paso 2 de 2 · Contraseña del estudiante
+                Paso 6.2 · Contraseña del estudiante
               </p>
               <h2 className="text-center text-xl font-bold">Crea la contraseña del estudiante</h2>
               <div>
@@ -770,7 +800,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
               <button
                 type="submit"
                 disabled={submittingPassword}
-                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#2E6DA4] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1F5683] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <LockKeyhole className="h-4 w-4" aria-hidden="true" />
                 {submittingPassword ? 'Guardando contraseña…' : 'Crear contraseña e ingresar'}
@@ -791,7 +821,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           {paymentApproved && accountState === 'already-created' && (
             <Link
               href="/login"
-              className="mt-7 inline-flex rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB]"
+              className="mt-7 inline-flex rounded-xl bg-[#2E6DA4] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1F5683]"
             >
               Ir a iniciar sesión
             </Link>
@@ -806,7 +836,7 @@ export default function ResultadoPagoClient({ pagoId }: { pagoId: string | null 
           {(status === 'rechazado' || status === 'anulado' || status === 'error_creacion' || !pagoId) && (
             <Link
               href="/matricula"
-              className="mt-7 inline-flex rounded-xl bg-[#5B9CD8] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#4B8ECB]"
+              className="mt-7 inline-flex rounded-xl bg-[#2E6DA4] px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1F5683]"
             >
               Volver a la matrícula
             </Link>

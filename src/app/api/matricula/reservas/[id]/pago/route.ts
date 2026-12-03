@@ -7,6 +7,7 @@ import {
   isSameOriginRequest,
 } from '@/lib/server/matricula-reservas'
 import { getSupabaseAdminClient } from '@/lib/supabase-admin'
+import { evaluarEdad } from '@/lib/matricula/reglas-matricula'
 
 interface RouteContext {
   params: Promise<{ id: string }>
@@ -88,6 +89,48 @@ export async function POST(request: Request, context: RouteContext) {
   }
 
   try {
+    const supabase = getSupabaseAdminClient()
+    const { data: resumenData, error: resumenError } = await supabase.rpc('resumen_matricula', {
+      p_reserva_id: id,
+      p_token_acceso: token,
+    })
+    if (resumenError) {
+      if (resumenError.code === 'P0002') {
+        return respuestaJson({ error: 'La reserva indicada no existe.' }, 404)
+      }
+      console.error('Falló resumen_matricula:', { code: resumenError.code })
+      return respuestaJson({ error: 'No se pudo preparar el pago. Intenta nuevamente.' }, 502)
+    }
+    const resumen = Array.isArray(resumenData) ? resumenData[0] : resumenData
+    if (!resumen) {
+      return respuestaJson({ error: 'La reserva indicada no existe.' }, 404)
+    }
+    if (
+      typeof resumen === 'object'
+      && resumen !== null
+      && typeof (resumen as Record<string, unknown>).nivel === 'string'
+    ) {
+      const resumenConNivel = resumen as Record<string, unknown> & { nivel: string }
+      const datos = resumenConNivel.datos
+      if (
+        typeof datos === 'object'
+        && datos !== null
+        && !Array.isArray(datos)
+        && typeof (datos as Record<string, unknown>).estudiante_fecha_nacimiento === 'string'
+      ) {
+        const fechaNacimiento = (datos as Record<string, unknown>).estudiante_fecha_nacimiento as string
+        const resultadoEdad = evaluarEdad(resumenConNivel.nivel, fechaNacimiento)
+        if (resultadoEdad.estado !== 'ok') {
+          return respuestaJson({
+            error: `${resultadoEdad.mensaje} Corrige la fecha en la ficha o cancela la reserva para elegir otro curso.`,
+          }, 409)
+        }
+      }
+    } else {
+      console.error('Falló resumen_matricula:', { code: 'nivel_invalido' })
+      return respuestaJson({ error: 'No se pudo preparar el pago. Intenta nuevamente.' }, 502)
+    }
+
     getFlowConfig()
     const appBaseUrl = process.env.APP_BASE_URL
     if (!appBaseUrl) {
@@ -100,7 +143,6 @@ export async function POST(request: Request, context: RouteContext) {
       return respuestaJson({ error: 'El servicio de pago no está configurado.' }, 503)
     }
 
-    const supabase = getSupabaseAdminClient()
     const { data, error } = await supabase.rpc('preparar_pago_flow', {
       p_reserva_id: id,
       p_token_acceso: token,

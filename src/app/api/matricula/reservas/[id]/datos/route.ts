@@ -7,6 +7,7 @@ import {
   isSameOriginRequest,
   leerJsonLimitado,
 } from '@/lib/server/matricula-reservas'
+import { evaluarEdad } from '@/lib/matricula/reglas-matricula'
 
 interface RouteContext {
   params: Promise<{ id: string }>
@@ -136,6 +137,45 @@ export async function POST(request: Request, context: RouteContext) {
       } else {
         datos[campo] = valor
       }
+    }
+
+    const { data: resumenData, error: resumenError } = await supabase.rpc('resumen_matricula', {
+      p_reserva_id: id,
+      p_token_acceso: token,
+    })
+    if (resumenError) {
+      if (resumenError.code === 'P0002') {
+        return respuestaJson({ error: 'La reserva indicada no existe.' }, 404)
+      }
+      console.error('Falló resumen_matricula:', { code: resumenError.code })
+      return respuestaJson({ error: 'No se pudo guardar la ficha. Intenta nuevamente.' }, 502)
+    }
+    const resumen = Array.isArray(resumenData) ? resumenData[0] : resumenData
+    if (!resumen) {
+      return respuestaJson({ error: 'La reserva indicada no existe.' }, 404)
+    }
+    if (
+      typeof resumen === 'object'
+      && resumen !== null
+      && typeof (resumen as Record<string, unknown>).nivel === 'string'
+    ) {
+      const resumenConNivel = resumen as Record<string, unknown> & { nivel: string }
+      const fechaNacimiento = datos.estudiante_fecha_nacimiento
+      if (
+        typeof fechaNacimiento === 'string'
+        && /^\d{4}-\d{2}-\d{2}$/.test(fechaNacimiento)
+      ) {
+        const resultadoEdad = evaluarEdad(resumenConNivel.nivel, fechaNacimiento)
+        if (resultadoEdad.estado !== 'ok') {
+          return respuestaJson({
+            error: resultadoEdad.mensaje,
+            campo: 'estudiante_fecha_nacimiento',
+          }, 409)
+        }
+      }
+    } else {
+      console.error('Falló resumen_matricula:', { code: 'nivel_invalido' })
+      return respuestaJson({ error: 'No se pudo guardar la ficha. Intenta nuevamente.' }, 502)
     }
 
     const { data, error } = await supabase.rpc('guardar_datos_matricula', {

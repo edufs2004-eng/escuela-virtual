@@ -9,9 +9,12 @@ import {
   SeleccionReserva,
   tieneCrucesDeHorario,
 } from '@/lib/server/matricula-reservas'
+import {
+  evaluarEdad,
+  MINUTOS_RESERVA,
+} from '@/lib/matricula/reglas-matricula'
 
 const MAX_INTENTOS_RESERVA = 10
-const TTL_RESERVA_MS = 15 * 60 * 1000
 
 interface BloqueCandidato {
   id: string
@@ -83,7 +86,7 @@ async function aplicarPlazoReserva(
   if (!Number.isFinite(creadoEn)) {
     throw new Error('La reserva tiene una fecha de creación inválida.')
   }
-  const nuevoVencimiento = new Date(creadoEn + TTL_RESERVA_MS)
+  const nuevoVencimiento = new Date(creadoEn + MINUTOS_RESERVA * 60 * 1000)
   if (nuevoVencimiento.getTime() <= Date.now() || nuevoVencimiento.getTime() <= vencimientoActual) {
     return {
       reserva_id: reserva.id,
@@ -323,6 +326,18 @@ export async function POST(request: Request) {
   ) {
     return NextResponse.json({ error: 'Selecciona los cinco ramos y un nivel válidos.' }, { status: 400 })
   }
+  if (
+    'fecha_nacimiento' in payload
+    && (typeof payload.fecha_nacimiento !== 'string' || payload.fecha_nacimiento.length > 10)
+  ) {
+    return NextResponse.json({
+      error: 'Revisa la fecha de nacimiento del estudiante.',
+      campo: 'fecha_nacimiento',
+    }, { status: 400 })
+  }
+  const fechaNacimiento = typeof payload.fecha_nacimiento === 'string'
+    ? payload.fecha_nacimiento
+    : null
 
   try {
     const supabase = getSupabaseAdminClient()
@@ -346,6 +361,15 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'La reserva asociada a esta solicitud ya venció o terminó.' }, { status: 409 })
       }
       return responderConReserva(reservation)
+    }
+    if (fechaNacimiento !== null) {
+      const resultadoEdad = evaluarEdad(payload.nivel, fechaNacimiento)
+      if (resultadoEdad.estado !== 'ok') {
+        return NextResponse.json({
+          error: resultadoEdad.mensaje,
+          campo: 'fecha_nacimiento',
+        }, { status: 409 })
+      }
     }
 
     const horarioIds = [...new Set(selections.map((selection) => selection.horario_id))]

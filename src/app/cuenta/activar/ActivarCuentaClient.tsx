@@ -110,9 +110,16 @@ export default function ActivarCuentaClient() {
             </p>
 
             {errorMessage && (
-              <p role="alert" className="mt-6 rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-medium text-[#9F3030]">
-                {errorMessage}
-              </p>
+              <>
+                <p role="alert" className="mt-6 rounded-xl border border-[#E96A6A]/30 bg-[#E96A6A]/10 p-4 text-sm font-medium text-[#9F3030]">
+                  {errorMessage}
+                </p>
+                {errorMessage === INVALID_LINK_MESSAGE && (
+                  <Link href="/soporte?motivo=contrasena" className="mt-3 inline-block text-sm font-semibold text-[#1F5683] underline">
+                    Pedir ayuda para crear la contraseña
+                  </Link>
+                )}
+              </>
             )}
 
             <form onSubmit={handleSubmit} className="mt-7 space-y-5">
