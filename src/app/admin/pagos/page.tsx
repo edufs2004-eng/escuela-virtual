@@ -4,8 +4,13 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from
 import Link from 'next/link'
 import { CheckCircle2, Download, X } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
+import DescuentoHermanoModal, {
+  type DescuentoHermanoAdminRow,
+  type HermanoSugerido,
+  parseDescuentoHermanoAdminRow,
+} from '@/app/admin/DescuentoHermanoModal'
 
-type SubTab = 'revision' | 'confirmados' | 'todos' | 'aranceles'
+type SubTab = 'revision' | 'confirmados' | 'todos' | 'aranceles' | 'hermanos'
 type Decision = 'aprobar' | 'devolver'
 type FlowOrder = string | number | null
 type PagoEstado =
@@ -50,6 +55,12 @@ interface Arancel {
 interface PagoAction {
   pago: Pago
   decision: Decision
+}
+
+interface DescuentoAction {
+  row: DescuentoHermanoAdminRow
+  accion: 'aplicar' | 'quitar'
+  hermanosSugeridos: HermanoSugerido[]
 }
 
 const ZONA_HORARIA = 'America/Santiago'
@@ -188,6 +199,11 @@ function display(value: string | number | null): string {
   return value.trim() || '—'
 }
 
+function montoArancel(arancel: Arancel, descuentos: Map<string, DescuentoHermanoAdminRow>): number {
+  const descuento = descuentos.get(arancel.reserva_id)
+  return descuento?.arancel_final ?? arancel.arancel_clp
+}
+
 function statusLabel(status: string): string {
   return ETIQUETAS_ESTADO[status] ?? status.replaceAll('_', ' ')
 }
@@ -277,6 +293,104 @@ function PagoCard({
             </button>
           </div>
         )}
+      </div>
+    </article>
+  )
+}
+
+function DescuentoFamiliaCard({
+  familia,
+  rows,
+  onChooseAction,
+}: {
+  familia: string
+  rows: DescuentoHermanoAdminRow[]
+  onChooseAction: (
+    row: DescuentoHermanoAdminRow,
+    accion: 'aplicar' | 'quitar',
+    hermanosSugeridos: HermanoSugerido[],
+  ) => void
+}) {
+  const principal = rows[0]
+
+  return (
+    <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h3 className="font-bold text-[#1A2C42]">
+        {display(principal.apoderado_nombre)} · {familia} · {display(principal.apoderado_email)}
+      </h3>
+      <div className="mt-4 divide-y divide-slate-100">
+        {rows.map((row) => {
+          const hermanosSugeridos = rows
+            .filter((hermano) => hermano.reserva_id !== row.reserva_id)
+            .map((hermano) => ({
+              reservaId: hermano.reserva_id,
+              nombre: display(hermano.estudiante_nombre),
+            }))
+          const aplicado = row.estado_descuento === 'aplicado'
+          const quitado = row.estado_descuento === 'anulado'
+
+          return (
+            <section key={row.reserva_id} className="space-y-3 py-4 first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="font-semibold">{display(row.estudiante_nombre)}</p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {row.nivel} · {row.matriculado_en ? formatDate(row.matriculado_en) : '—'}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className={`text-sm font-semibold ${
+                    aplicado ? 'text-emerald-700' : 'text-slate-600'
+                  }`}>
+                    {aplicado
+                      ? 'Descuento aplicado'
+                      : quitado
+                        ? 'Descuento quitado'
+                        : <>Sin descuento{row.alerta === null ? ' (primer hijo)' : ''}</>}
+                  </p>
+                  {aplicado && row.arancel_final !== null && (
+                    <p className="mt-1 text-sm tabular-nums">
+                      <s className="text-slate-500">{FORMATO_CLP.format(row.arancel_lista)}</s>
+                      {' → '}
+                      <strong>{FORMATO_CLP.format(row.arancel_final)}</strong>
+                      {' · '}−{row.porcentaje}%
+                    </p>
+                  )}
+                </div>
+              </div>
+              <dl className="grid gap-2 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs font-semibold text-slate-500">Origen</dt>
+                  <dd>{row.origen === 'automatico' ? 'Automático' : row.origen === 'manual' ? 'Manual' : '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold text-slate-500">Nota</dt>
+                  <dd className="break-words">{display(row.nota)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold text-slate-500">Hermano</dt>
+                  <dd>{display(row.hermano_nombre)}</dd>
+                </div>
+              </dl>
+              {row.alerta !== null && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  {row.alerta}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => onChooseAction(row, aplicado ? 'quitar' : 'aplicar', hermanosSugeridos)}
+                className={`min-h-10 rounded-xl px-4 py-2 text-sm font-bold ${
+                  aplicado
+                    ? 'border border-red-300 bg-white text-red-700 hover:bg-red-50'
+                    : 'bg-[#5B9CD8] text-white hover:bg-[#4B8ECB]'
+                }`}
+              >
+                {aplicado ? 'Quitar descuento' : 'Aplicar descuento'}
+              </button>
+            </section>
+          )
+        })}
       </div>
     </article>
   )
@@ -393,7 +507,7 @@ function csvCell(value: string | number): string {
   return `"${String(value).replaceAll('"', '""')}"`
 }
 
-function downloadArancelCsv(rows: Arancel[]) {
+function downloadArancelCsv(rows: Arancel[], descuentos: Map<string, DescuentoHermanoAdminRow>) {
   const header = [
     'Reserva',
     'Nivel',
@@ -402,18 +516,25 @@ function downloadArancelCsv(rows: Arancel[]) {
     'Correo apoderado',
     'Teléfono apoderado',
     'Modalidad',
-    'Arancel CLP',
+    'Arancel lista CLP',
+    'Descuento hermano CLP',
+    'Arancel a cobrar CLP',
   ]
-  const records = rows.map((row) => [
-    row.reserva_id,
-    row.nivel,
-    row.estudiante_nombre ?? '',
-    row.apoderado_nombre ?? '',
-    row.apoderado_email ?? '',
-    row.apoderado_telefono ?? '',
-    row.forma_pago_arancel,
-    row.arancel_clp,
-  ])
+  const records = rows.map((row) => {
+    const descuento = descuentos.get(row.reserva_id)
+    return [
+      row.reserva_id,
+      row.nivel,
+      row.estudiante_nombre ?? '',
+      row.apoderado_nombre ?? '',
+      row.apoderado_email ?? '',
+      row.apoderado_telefono ?? '',
+      row.forma_pago_arancel,
+      row.arancel_clp,
+      descuento?.descuento_clp ?? 0,
+      montoArancel(row, descuentos),
+    ]
+  })
   const csv = [header, ...records].map((record) => record.map(csvCell).join(';')).join('\r\n')
   const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -430,6 +551,8 @@ export default function AdminPagosPage() {
   const [tab, setTab] = useState<SubTab>('revision')
   const [pagos, setPagos] = useState<Pago[]>([])
   const [aranceles, setAranceles] = useState<Arancel[]>([])
+  const [descuentos, setDescuentos] = useState<DescuentoHermanoAdminRow[]>([])
+  const [descuentoLoadWarning, setDescuentoLoadWarning] = useState('')
   const [selectedEstado, setSelectedEstado] = useState('todos')
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -439,26 +562,73 @@ export default function AdminPagosPage() {
   const [note, setNote] = useState('')
   const [actionError, setActionError] = useState('')
   const [savingAction, setSavingAction] = useState(false)
+  const [descuentoAction, setDescuentoAction] = useState<DescuentoAction | null>(null)
 
   useEffect(() => {
     let active = true
     const load = async () => {
       setLoading(true)
       setLoadError('')
+      setDescuentoLoadWarning('')
+      setDescuentos([])
       try {
         const supabase = getSupabaseClient()
         if (tab === 'aranceles') {
-          const { data, error } = await supabase.rpc('admin_aranceles_por_cobrar')
-          if (error) {
-            if (active) setLoadError(formatRpcError(error, 'No se pudieron cargar los aranceles.'))
+          const descuentosPromise = supabase.rpc('admin_descuentos_hermanos').then(
+            (result) => ({ kind: 'response' as const, result }),
+            (cause: unknown) => ({ kind: 'rejected' as const, cause }),
+          )
+          const [arancelesResult, descuentosResult] = await Promise.all([
+            supabase.rpc('admin_aranceles_por_cobrar'),
+            descuentosPromise,
+          ])
+          if (arancelesResult.error) {
+            if (active) setLoadError(formatRpcError(arancelesResult.error, 'No se pudieron cargar los aranceles.'))
             return
           }
-          const parsed = parseArray(data, parseArancel)
-          if (!parsed) {
+          const parsedAranceles = parseArray(arancelesResult.data, parseArancel)
+          if (!parsedAranceles) {
             if (active) setLoadError('No se pudieron interpretar los aranceles recibidos.')
             return
           }
-          if (active) setAranceles(parsed)
+          let parsedDescuentos: DescuentoHermanoAdminRow[] = []
+          if (descuentosResult.kind === 'rejected') {
+            if (active) {
+              setDescuentoLoadWarning('No se pudieron cargar los descuentos por hermano: los montos pueden estar sobrestimados.')
+            }
+          } else if (descuentosResult.result.error) {
+            if (active) {
+              setDescuentoLoadWarning('No se pudieron cargar los descuentos por hermano: los montos pueden estar sobrestimados.')
+            }
+          } else {
+            const parsed = parseArray(descuentosResult.result.data, parseDescuentoHermanoAdminRow)
+            if (parsed === null) {
+              if (active) {
+                setDescuentoLoadWarning('No se pudieron cargar los descuentos por hermano: los montos pueden estar sobrestimados.')
+              }
+            } else {
+              parsedDescuentos = parsed
+            }
+          }
+          if (active) {
+            setAranceles(parsedAranceles)
+            setDescuentos(parsedDescuentos)
+          }
+          return
+        }
+
+        if (tab === 'hermanos') {
+          const { data, error } = await supabase.rpc('admin_descuentos_hermanos')
+          if (error) {
+            if (active) setLoadError(formatRpcError(error, 'No se pudieron cargar los descuentos por hermano.'))
+            return
+          }
+          const parsed = parseArray(data, parseDescuentoHermanoAdminRow)
+          if (!parsed) {
+            if (active) setLoadError('No se pudieron interpretar los descuentos por hermano recibidos.')
+            return
+          }
+          if (active) setDescuentos(parsed)
           return
         }
 
@@ -482,11 +652,15 @@ export default function AdminPagosPage() {
         }
         if (active) setPagos(parsed)
       } catch {
-        if (active) setLoadError(
-          tab === 'aranceles'
-            ? 'No se pudieron cargar los aranceles.'
-            : 'No se pudieron cargar los pagos.',
-        )
+        if (active) {
+          setLoadError(
+            tab === 'hermanos'
+              ? 'No se pudieron cargar los descuentos por hermano.'
+              : tab === 'aranceles'
+                ? 'No se pudieron cargar los aranceles.'
+                : 'No se pudieron cargar los pagos.',
+          )
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -503,7 +677,27 @@ export default function AdminPagosPage() {
       : pagos
   ), [pagos, selectedEstado, tab])
 
-  const arancelesTotal = useMemo(() => aranceles.reduce((sum, item) => sum + item.arancel_clp, 0), [aranceles])
+  const descuentosAplicados = useMemo(
+    () => new Map(
+      descuentos
+        .filter((descuento) => descuento.estado_descuento === 'aplicado' && descuento.arancel_final !== null)
+        .map((descuento) => [descuento.reserva_id, descuento]),
+    ),
+    [descuentos],
+  )
+  const familias = useMemo(() => {
+    const grupos = new Map<string, DescuentoHermanoAdminRow[]>()
+    for (const descuento of descuentos) {
+      const familia = grupos.get(descuento.familia) ?? []
+      familia.push(descuento)
+      grupos.set(descuento.familia, familia)
+    }
+    return Array.from(grupos.entries())
+  }, [descuentos])
+  const arancelesTotal = useMemo(
+    () => aranceles.reduce((sum, item) => sum + montoArancel(item, descuentosAplicados), 0),
+    [aranceles, descuentosAplicados],
+  )
   const arancelesContado = useMemo(
     () => aranceles.filter((item) => item.forma_pago_arancel === 'contado'),
     [aranceles],
@@ -512,8 +706,25 @@ export default function AdminPagosPage() {
     () => aranceles.filter((item) => item.forma_pago_arancel === 'cuotas'),
     [aranceles],
   )
-  const sumaContado = useMemo(() => arancelesContado.reduce((sum, item) => sum + item.arancel_clp, 0), [arancelesContado])
-  const sumaCuotas = useMemo(() => arancelesCuotas.reduce((sum, item) => sum + item.arancel_clp, 0), [arancelesCuotas])
+  const sumaContado = useMemo(
+    () => arancelesContado.reduce((sum, item) => sum + montoArancel(item, descuentosAplicados), 0),
+    [arancelesContado, descuentosAplicados],
+  )
+  const sumaCuotas = useMemo(
+    () => arancelesCuotas.reduce((sum, item) => sum + montoArancel(item, descuentosAplicados), 0),
+    [arancelesCuotas, descuentosAplicados],
+  )
+  const descuentosIncluidos = useMemo(() => {
+    let cantidad = 0
+    let monto = 0
+    for (const arancel of aranceles) {
+      const descuento = descuentosAplicados.get(arancel.reserva_id)
+      if (!descuento) continue
+      cantidad += 1
+      monto += descuento.descuento_clp
+    }
+    return { cantidad, monto }
+  }, [aranceles, descuentosAplicados])
   const totalConfirmados = useMemo(
     () => pagos.reduce((sum, pago) => sum + pago.monto, 0),
     [pagos],
@@ -568,10 +779,25 @@ export default function AdminPagosPage() {
     }
   }
 
+  const chooseDiscountAction = (
+    row: DescuentoHermanoAdminRow,
+    accion: 'aplicar' | 'quitar',
+    hermanosSugeridos: HermanoSugerido[],
+  ) => {
+    setNotice('')
+    setDescuentoAction({ row, accion, hermanosSugeridos })
+  }
+
+  const finishDiscountAction = (mensaje: string) => {
+    setDescuentoAction(null)
+    setNotice(mensaje)
+    setRefreshKey((key) => key + 1)
+  }
+
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: SubTab) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const tabs: SubTab[] = ['revision', 'confirmados', 'todos', 'aranceles']
+    const tabs: SubTab[] = ['revision', 'confirmados', 'todos', 'aranceles', 'hermanos']
     const position = tabs.indexOf(current)
     const nextPosition = event.key === 'ArrowRight'
       ? (position + 1) % tabs.length
@@ -592,6 +818,7 @@ export default function AdminPagosPage() {
           ['confirmados', 'Confirmados'],
           ['todos', 'Todos'],
           ['aranceles', 'Aranceles por cobrar'],
+          ['hermanos', 'Hermanos'],
         ] as const).map(([value, label]) => (
           <button
             key={value}
@@ -644,6 +871,11 @@ export default function AdminPagosPage() {
 
       {tab === 'aranceles' ? (
         <section role="tabpanel" className="space-y-4">
+          {descuentoLoadWarning && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              {descuentoLoadWarning}
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-3">
             <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="text-sm font-semibold text-slate-600">Total general</h2>
@@ -661,11 +893,14 @@ export default function AdminPagosPage() {
               <p className="mt-1 text-xs text-slate-500">{arancelesCuotas.length} matrículas</p>
             </article>
           </div>
+          <p className="text-sm text-slate-600">
+            Incluye {descuentosIncluidos.cantidad} descuentos por hermano (−{FORMATO_CLP.format(descuentosIncluidos.monto)}).
+          </p>
 
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => downloadArancelCsv(aranceles)}
+              onClick={() => downloadArancelCsv(aranceles, descuentosAplicados)}
               disabled={aranceles.length === 0}
               className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-[#5B9CD8] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#4B8ECB] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -693,7 +928,21 @@ export default function AdminPagosPage() {
                       <p className="font-bold">{display(arancel.estudiante_nombre)}</p>
                       <p className="mt-1 text-sm text-slate-600">{arancel.nivel} · {arancel.forma_pago_arancel === 'contado' ? 'Contado' : 'Cuotas'}</p>
                     </div>
-                    <p className="text-lg font-extrabold tabular-nums">{FORMATO_CLP.format(arancel.arancel_clp)}</p>
+                    {descuentosAplicados.get(arancel.reserva_id) ? (
+                      <div className="text-right">
+                        <p className="text-sm text-slate-500">
+                          <s>{FORMATO_CLP.format(arancel.arancel_clp)}</s>
+                        </p>
+                        <p className="text-lg font-extrabold tabular-nums">
+                          {FORMATO_CLP.format(montoArancel(arancel, descuentosAplicados))}
+                        </p>
+                        <p className="text-xs font-semibold text-emerald-700">
+                          Hermano −{descuentosAplicados.get(arancel.reserva_id)?.porcentaje}%
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-lg font-extrabold tabular-nums">{FORMATO_CLP.format(arancel.arancel_clp)}</p>
+                    )}
                   </div>
                   <p className="mt-3 text-sm">{display(arancel.apoderado_nombre)}</p>
                   <p className="break-all text-sm text-slate-600">{display(arancel.apoderado_email)}</p>
@@ -705,6 +954,36 @@ export default function AdminPagosPage() {
                     Ver ficha
                   </Link>
                 </article>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : tab === 'hermanos' ? (
+        <section role="tabpanel" className="space-y-4">
+          <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6 text-slate-700">
+            El descuento se aplica solo cuando se confirma la matrícula de un hijo cuyo apoderado (mismo RUN) ya tiene otro hijo matriculado. Revisa las alertas antes de cobrar los aranceles de enero.
+          </p>
+          {loading ? (
+            <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600 shadow-sm">
+              Cargando descuentos por hermano…
+            </p>
+          ) : loadError ? (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{loadError}</p>
+          ) : familias.length === 0 ? (
+            <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600 shadow-sm">
+              No hay familias con más de un hijo matriculado.
+            </p>
+          ) : (
+            <div className="grid gap-3">
+              {familias.map(([familia, rows]) => (
+                <DescuentoFamiliaCard
+                  key={familia}
+                  familia={familia}
+                  rows={rows}
+                  onChooseAction={(row, accion, hermanosSugeridos) => {
+                    chooseDiscountAction(row, accion, hermanosSugeridos)
+                  }}
+                />
               ))}
             </div>
           )}
@@ -762,6 +1041,16 @@ export default function AdminPagosPage() {
           saving={savingAction}
           onClose={closeAction}
           onSubmit={(event) => void resolvePayment(event)}
+        />
+      )}
+      {descuentoAction && (
+        <DescuentoHermanoModal
+          reservaId={descuentoAction.row.reserva_id}
+          estudianteNombre={display(descuentoAction.row.estudiante_nombre)}
+          accion={descuentoAction.accion}
+          hermanosSugeridos={descuentoAction.hermanosSugeridos}
+          onClose={() => setDescuentoAction(null)}
+          onDone={finishDiscountAction}
         />
       )}
     </div>

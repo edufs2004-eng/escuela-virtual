@@ -374,7 +374,14 @@ export default function AdminHomePage() {
           label="Aranceles por cobrar"
           value={FORMATO_CLP.format(resumen.aranceles_por_cobrar_clp)}
           note={`contado: ${resumen.aranceles_contado.toLocaleString('es-CL')} · cuotas: ${resumen.aranceles_cuotas.toLocaleString('es-CL')}`}
-        />
+        >
+          <p className="mt-2 text-xs leading-5 text-slate-500">
+            Antes de descuentos por hermano. Detalle en{' '}
+            <Link href="/admin/pagos" className="font-semibold text-[#4B8ECB] underline">
+              Pagos → Aranceles por cobrar
+            </Link>.
+          </p>
+        </MetricCard>
       </section>
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">

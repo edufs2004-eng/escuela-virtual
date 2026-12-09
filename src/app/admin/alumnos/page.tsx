@@ -11,12 +11,18 @@ import {
   X,
 } from 'lucide-react'
 import { getSupabaseClient } from '@/lib/supabase'
+import DescuentoHermanoModal, {
+  type DescuentoHermanoAdminRow,
+  type HermanoSugerido,
+  parseDescuentoHermanoAdminRow,
+} from '@/app/admin/DescuentoHermanoModal'
 
 type ReservaEstado = 'confirmada' | 'activa' | 'pago_pendiente' | 'cancelada' | 'expirada'
 type NullableString = string | null
 type NullableNumber = number | null
 type Tab = 'matriculas' | 'cuentas'
 type RolFiltro = 'todos' | 'admin' | 'docente' | 'alumno'
+type AccionDescuentoHermano = 'aplicar' | 'quitar'
 
 interface Matricula {
   reserva_id: string
@@ -647,12 +653,20 @@ function FichaPanel({
   ficha,
   loading,
   error,
+  descuentoHermano,
+  descuentoError,
+  notice,
   onClose,
+  onChooseDiscount,
 }: {
   ficha: Ficha | null
   loading: boolean
   error: string
+  descuentoHermano: DescuentoHermanoAdminRow | null
+  descuentoError: string
+  notice: string
   onClose: () => void
+  onChooseDiscount: (accion: AccionDescuentoHermano) => void
 }) {
   const [documentoError, setDocumentoError] = useState<string | null>(null)
   const [copyMessage, setCopyMessage] = useState('')
@@ -756,16 +770,61 @@ function FichaPanel({
                   </div>
                 </div>
                 <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-                  <Dato
-                    label="Arancel"
-                    value={ficha.arancel_clp === null ? '—' : FORMATO_CLP.format(ficha.arancel_clp)}
-                  />
+                  <div className="min-w-0">
+                    <dt className="text-xs font-semibold text-slate-500">Arancel</dt>
+                    <dd className="mt-1 break-words text-sm text-[#1A2C42]">
+                      {descuentoHermano?.estado_descuento === 'aplicado' ? (
+                        <>
+                          {descuentoHermano.arancel_final === null
+                            ? '—'
+                            : FORMATO_CLP.format(descuentoHermano.arancel_final)}
+                          {' (lista '}
+                          {FORMATO_CLP.format(descuentoHermano.arancel_lista)}
+                          {`, −${descuentoHermano.porcentaje}% por hermano: ${descuentoHermano.hermano_nombre ?? '—'})`}
+                        </>
+                      ) : (
+                        ficha.arancel_clp === null ? '—' : FORMATO_CLP.format(ficha.arancel_clp)
+                      )}
+                    </dd>
+                    {descuentoHermano?.estado_descuento === 'aplicado' ? (
+                      <button
+                        type="button"
+                        onClick={() => onChooseDiscount('quitar')}
+                        className="mt-2 text-xs font-semibold text-red-700 underline"
+                      >
+                        Quitar descuento
+                      </button>
+                    ) : ficha.reserva.estado === 'confirmada' && !descuentoError ? (
+                      <button
+                        type="button"
+                        onClick={() => onChooseDiscount('aplicar')}
+                        className="mt-2 text-xs font-semibold text-[#4B8ECB] underline"
+                      >
+                        Aplicar descuento por hermano
+                      </button>
+                    ) : null}
+                  </div>
                   <Dato
                     label="Modalidad"
                     value={mostrar(ficha.datos?.forma_pago_arancel)}
                   />
                   <Dato label="Consentimiento" value={formatearFecha(ficha.datos?.consentimiento_at ?? null)} />
                 </dl>
+                {descuentoHermano?.alerta && (
+                  <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    {descuentoHermano.alerta}
+                  </p>
+                )}
+                {descuentoError && (
+                  <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                    {descuentoError}
+                  </p>
+                )}
+                {notice && (
+                  <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                    {notice}
+                  </p>
+                )}
               </section>
 
               {ficha.datos && (
@@ -974,6 +1033,16 @@ export default function AdminAlumnosPage() {
   const [ficha, setFicha] = useState<Ficha | null>(null)
   const [fichaLoading, setFichaLoading] = useState(false)
   const [fichaError, setFichaError] = useState('')
+  const [fichaDescuentos, setFichaDescuentos] = useState<DescuentoHermanoAdminRow[]>([])
+  const [fichaDescuentoError, setFichaDescuentoError] = useState('')
+  const [fichaNotice, setFichaNotice] = useState('')
+  const [fichaRefreshKey, setFichaRefreshKey] = useState(0)
+  const [descuentoModal, setDescuentoModal] = useState<{
+    reservaId: string
+    estudianteNombre: string
+    accion: AccionDescuentoHermano
+    hermanosSugeridos: HermanoSugerido[]
+  } | null>(null)
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -1063,6 +1132,10 @@ export default function AdminAlumnosPage() {
     window.history.replaceState(null, '', url)
     setFicha(null)
     setFichaError('')
+    setFichaDescuentos([])
+    setFichaDescuentoError('')
+    setFichaNotice('')
+    setDescuentoModal(null)
     setFichaId(id)
   }
 
@@ -1073,6 +1146,10 @@ export default function AdminAlumnosPage() {
     setFichaId(null)
     setFicha(null)
     setFichaError('')
+    setFichaDescuentos([])
+    setFichaDescuentoError('')
+    setFichaNotice('')
+    setDescuentoModal(null)
   }
 
   useEffect(() => {
@@ -1086,6 +1163,7 @@ export default function AdminAlumnosPage() {
     const cargarFicha = async () => {
       setFichaLoading(true)
       setFichaError('')
+      setFichaDescuentoError('')
       const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
       if (!uuidPattern.test(fichaId)) {
         setFichaError('La matrícula solicitada no es válida.')
@@ -1093,23 +1171,49 @@ export default function AdminAlumnosPage() {
         return
       }
       try {
-        const { data, error } = await getSupabaseClient().rpc('admin_ficha_alumno', {
-          p_reserva_id: fichaId,
-        })
-        if (error) {
-          if (active) setFichaError(errorDeAcceso(error, 'No se pudo cargar la ficha de matrícula.'))
+        const supabase = getSupabaseClient()
+        const descuentosPromise = supabase.rpc('admin_descuentos_hermanos').then(
+          (result) => ({ kind: 'response' as const, result }),
+          (cause: unknown) => ({ kind: 'rejected' as const, cause }),
+        )
+        const [fichaResult, descuentosResult] = await Promise.all([
+          supabase.rpc('admin_ficha_alumno', { p_reserva_id: fichaId }),
+          descuentosPromise,
+        ])
+        if (fichaResult.error) {
+          if (active) setFichaError(errorDeAcceso(fichaResult.error, 'No se pudo cargar la ficha de matrícula.'))
           return
         }
-        if (data === null) {
+        if (fichaResult.data === null) {
           if (active) setFichaError('No se encontró la ficha de matrícula.')
           return
         }
-        const parsed = parseFicha(data)
-        if (!parsed) {
+        const parsedFicha = parseFicha(fichaResult.data)
+        if (!parsedFicha) {
           if (active) setFichaError('No se pudo interpretar la ficha de matrícula.')
           return
         }
-        if (active) setFicha(parsed)
+        if (active) setFicha(parsedFicha)
+
+        if (descuentosResult.kind === 'rejected') {
+          if (active) setFichaDescuentoError('No se pudieron cargar los descuentos por hermano.')
+        } else if (descuentosResult.result.error) {
+          if (active) {
+            setFichaDescuentoError(
+              errorDeAcceso(descuentosResult.result.error, 'No se pudieron cargar los descuentos por hermano.'),
+            )
+          }
+        } else {
+          const parsedDescuentos = parseArray(
+            descuentosResult.result.data,
+            parseDescuentoHermanoAdminRow,
+          )
+          if (!parsedDescuentos) {
+            if (active) setFichaDescuentoError('No se pudieron interpretar los descuentos por hermano recibidos.')
+          } else if (active) {
+            setFichaDescuentos(parsedDescuentos)
+          }
+        }
       } catch {
         if (active) setFichaError('No se pudo cargar la ficha de matrícula.')
       } finally {
@@ -1120,22 +1224,52 @@ export default function AdminAlumnosPage() {
     return () => {
       active = false
     }
-  }, [fichaId])
+  }, [fichaId, fichaRefreshKey])
 
   useEffect(() => {
     if (!fichaId) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') closeFicha()
+      if (event.key === 'Escape' && !descuentoModal) closeFicha()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [fichaId])
+  }, [fichaId, descuentoModal])
+
+  const finishFichaDiscountAction = (mensaje: string) => {
+    setDescuentoModal(null)
+    setFichaNotice(mensaje)
+    setFichaRefreshKey((key) => key + 1)
+  }
 
   const manejarTeclaBusqueda = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Escape') {
       if (tab === 'matriculas') setMatriculaSearch('')
       else setAccountSearch('')
     }
+  }
+
+  const descuentoHermano = fichaId
+    ? fichaDescuentos.find((descuento) => descuento.reserva_id === fichaId) ?? null
+    : null
+  const hermanosSugeridos = descuentoHermano
+    ? fichaDescuentos
+        .filter((descuento) => (
+          descuento.familia === descuentoHermano.familia
+          && descuento.reserva_id !== descuentoHermano.reserva_id
+        ))
+        .map((descuento) => ({
+          reservaId: descuento.reserva_id,
+          nombre: descuento.estudiante_nombre ?? '—',
+        }))
+    : []
+  const chooseFichaDiscount = (accion: AccionDescuentoHermano) => {
+    if (!ficha) return
+    setDescuentoModal({
+      reservaId: ficha.reserva.id,
+      estudianteNombre: ficha.datos?.estudiante_nombre ?? '—',
+      accion,
+      hermanosSugeridos,
+    })
   }
 
   return (
@@ -1312,7 +1446,21 @@ export default function AdminAlumnosPage() {
           ficha={ficha}
           loading={fichaLoading}
           error={fichaError}
+          descuentoHermano={descuentoHermano}
+          descuentoError={fichaDescuentoError}
+          notice={fichaNotice}
           onClose={closeFicha}
+          onChooseDiscount={chooseFichaDiscount}
+        />
+      )}
+      {descuentoModal && (
+        <DescuentoHermanoModal
+          reservaId={descuentoModal.reservaId}
+          estudianteNombre={descuentoModal.estudianteNombre}
+          accion={descuentoModal.accion}
+          hermanosSugeridos={descuentoModal.hermanosSugeridos}
+          onClose={() => setDescuentoModal(null)}
+          onDone={finishFichaDiscountAction}
         />
       )}
     </div>

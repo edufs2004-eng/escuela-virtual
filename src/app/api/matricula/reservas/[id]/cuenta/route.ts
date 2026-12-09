@@ -400,6 +400,7 @@ export async function POST(request: Request, context: RouteContext) {
             retracto: documentos.retracto,
             correoContacto: CORREO_ADMINISTRACION,
             urlLogin: obtenerUrlLogin(),
+            descuentoHermanoPorcentaje: documentos.descuentoArancel?.porcentaje ?? null,
           })
           await enviarCorreo({
             to: documentos.apoderado.email,

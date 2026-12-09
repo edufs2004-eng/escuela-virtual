@@ -24,6 +24,7 @@ import {
   MINUTOS_RESERVA,
   ordenarNiveles,
 } from '@/lib/matricula/reglas-matricula'
+import { DESCUENTO_HERMANO } from '@/config/legal'
 
 interface DisponibilidadHorario {
   nivel: string
@@ -113,11 +114,20 @@ interface FichaMatricula {
   consentimiento: boolean
 }
 
+interface DescuentoArancel {
+  estado: 'aplicado' | 'previsto' | 'no_aplica'
+  porcentaje: number
+  arancel_lista: number | null
+  descuento_clp: number
+  arancel_final: number | null
+}
+
 interface ResumenMatricula {
   nivel: string
   estado: string
   lista_para_pagar: boolean
   matricula_clp: number
+  descuento_arancel: DescuentoArancel | null
   consentimiento_guardado: boolean
   datos: unknown
   documentos: DocumentoSubido[]
@@ -148,6 +158,36 @@ const FICHA_VACIA: FichaMatricula = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+function parseDescuentoArancel(value: unknown): DescuentoArancel | null {
+  if (!isRecord(value)) return null
+  if (
+    (value.estado !== 'aplicado' && value.estado !== 'previsto' && value.estado !== 'no_aplica')
+    || typeof value.porcentaje !== 'number'
+    || !Number.isFinite(value.porcentaje)
+    || typeof value.descuento_clp !== 'number'
+    || !Number.isFinite(value.descuento_clp)
+    || (typeof value.arancel_lista !== 'number' && value.arancel_lista !== null)
+    || (typeof value.arancel_final !== 'number' && value.arancel_final !== null)
+  ) return null
+
+  return {
+    estado: value.estado,
+    porcentaje: value.porcentaje,
+    arancel_lista: value.arancel_lista,
+    descuento_clp: value.descuento_clp,
+    arancel_final: value.arancel_final,
+  }
+}
+
+function esDescuentoArancelVisible(
+  value: DescuentoArancel | null,
+): value is DescuentoArancel & { arancel_lista: number; arancel_final: number } {
+  return value !== null
+    && (value.estado === 'previsto' || value.estado === 'aplicado')
+    && typeof value.arancel_lista === 'number'
+    && typeof value.arancel_final === 'number'
 }
 
 function parseFicha(value: unknown): FichaMatricula {
@@ -600,6 +640,7 @@ export default function MatriculaPage() {
             estado: data.estado,
             lista_para_pagar: data.lista_para_pagar,
             matricula_clp: data.matricula_clp,
+            descuento_arancel: parseDescuentoArancel(data.descuento_arancel),
             consentimiento_guardado: data.consentimiento_guardado,
             datos: data.datos,
             documentos: parseDocumentos(data.documentos ?? []),
@@ -880,6 +921,10 @@ export default function MatriculaPage() {
 
   const arancelCurso = aranceles.find((arancel) => arancel.nivel === nivel)
   const arancelAnual = aranceles.find((arancel) => arancel.nivel === (resumen?.nivel ?? nivel))?.arancel_clp
+  const descuentoArancel = resumen?.descuento_arancel ?? null
+  const descuentoArancelVisible = esDescuentoArancelVisible(descuentoArancel)
+    ? descuentoArancel
+    : null
   const resultadoEdad = nivel && fechaNacimiento ? evaluarEdad(nivel, fechaNacimiento) : null
   const resultadoEdadFicha = resumen && ficha.estudiante_fecha_nacimiento
     ? evaluarEdad(resumen.nivel, ficha.estudiante_fecha_nacimiento)
@@ -1815,6 +1860,10 @@ export default function MatriculaPage() {
                     ) : (
                       <p className="mt-3 text-sm text-[var(--brand-subtext)]">Valor no publicado</p>
                     )}
+                    <p className="mt-3 text-xs leading-relaxed text-[var(--brand-subtext)]">
+                      Hermanos: desde el segundo hijo, {DESCUENTO_HERMANO.porcentaje}% de descuento en el arancel anual
+                      (mismo apoderado). La matrícula no tiene descuento.
+                    </p>
                   </section>
 
                   <section className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -1926,9 +1975,34 @@ export default function MatriculaPage() {
                       Total hoy <span className="float-right">{resumen ? formatClp(resumen.matricula_clp) : '—'}</span>
                     </p>
                   </div>
-                  <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6">
-                    Arancel anual: <strong>{typeof arancelAnual === 'number' ? formatClp(arancelAnual) : 'No disponible'}</strong>, se paga en enero {ficha.forma_pago_arancel === 'cuotas' ? 'en cuotas con tarjeta de crédito' : 'al contado'} (elegido en la ficha).
-                  </p>
+                  <div className="space-y-2">
+                    <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm leading-6">
+                      Arancel anual:{' '}
+                      {descuentoArancelVisible ? (
+                        <>
+                          <s>
+                            <span className="sr-only">valor normal </span>
+                            {formatClp(descuentoArancelVisible.arancel_lista)}
+                          </s>{' '}
+                          <strong>{formatClp(descuentoArancelVisible.arancel_final)}</strong>{' '}
+                          ({descuentoArancelVisible.porcentaje}% de descuento por hermano)
+                      </>
+                      ) : (
+                        <strong>{typeof arancelAnual === 'number' ? formatClp(arancelAnual) : 'No disponible'}</strong>
+                      )}
+                      , se paga en enero {ficha.forma_pago_arancel === 'cuotas' ? 'en cuotas con tarjeta de crédito' : 'al contado'} (elegido en la ficha).
+                    </p>
+                    {descuentoArancelVisible ? (
+                      <p className="text-xs leading-relaxed text-green-700">
+                        Ya tienes otro hijo matriculado con este apoderado.
+                      </p>
+                    ) : (
+                      <p className="text-xs leading-relaxed text-[var(--brand-subtext)]">
+                        ¿Ya matriculaste a un hermano con el mismo RUN de apoderado? El arancel tendrá{' '}
+                        {DESCUENTO_HERMANO.porcentaje}% de descuento: se aplica al confirmar el pago y lo verás en el contrato.
+                      </p>
+                    )}
+                  </div>
                   <div role="status" className="rounded-xl border border-[#F5D372]/70 bg-[#F5D372]/20 p-4 text-sm">
                     {reserva
                       ? `Tu reserva vence a las ${new Date(reserva.expiresAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Quedan ${formatTime(segundosRestantes)}.`
@@ -2375,6 +2449,10 @@ export default function MatriculaPage() {
                       </div>
                       <p className="text-xs text-[var(--brand-subtext)]">
                         Aquí llegarán el comprobante de Flow y el enlace para crear la contraseña.
+                      </p>
+                      <p className="text-xs text-[var(--brand-subtext)]">
+                        ¿Ya matriculaste a otro hijo? Usa el mismo documento y correo de apoderado: desde el segundo
+                        hermano, el arancel anual tiene {DESCUENTO_HERMANO.porcentaje}% de descuento.
                       </p>
                     </fieldset>
 

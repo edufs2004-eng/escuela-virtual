@@ -1,4 +1,4 @@
-import { CORREO_ADMINISTRACION, VALORES_2027, formatoClp } from '@/config/legal'
+import { CORREO_ADMINISTRACION, DESCUENTO_HERMANO, VALORES_2027, formatoClp } from '@/config/legal'
 
 // Texto de "Términos y Condiciones Generales de Inscripción y Servicios
 // Educativos". Se usa en la página /terminos-y-condiciones y en la ventana
@@ -76,6 +76,13 @@ export default function TerminosCondiciones({ mostrarEncabezado = true }: { most
         <strong>Modalidad B – Pago Total Anticipado (Matrícula + Arancel en un solo acto):</strong> El contratante paga
         conjuntamente el valor de la Matrícula y el Arancel Anual 2027 en una sola transacción al momento de inscribirse
         (al contado o mediante tarjeta de crédito).
+      </p>
+      <p className={claseParrafo}>
+        <strong>Beneficio por hermanos:</strong> A partir del segundo estudiante matriculado por un mismo apoderado
+        (identificado por su RUN, IPA o pasaporte), el Arancel Anual 2027 de cada hermano adicional tiene un descuento
+        del {DESCUENTO_HERMANO.porcentaje}%. El beneficio se aplica al estudiante que se matricula en segundo lugar o
+        posterior, no se aplica a la Matrícula Anual y se mantiene mientras el hermano que lo origina conserve su
+        matrícula vigente. El monto con descuento se indica en el contrato de cada estudiante.
       </p>
       <p className={claseParrafo}>
         Se deja expresa constancia de que <strong>Esencia SpA</strong> no otorga crédito directo ni cobra mensualidades

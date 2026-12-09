@@ -31,6 +31,7 @@ export interface DatosContrato {
   /** Valores del nivel (tabla aranceles_nivel). */
   matriculaNivel: number | null
   arancelNivel: number | null
+  descuentoHermano: { porcentaje: number; arancelLista: number } | null
 }
 
 const AZUL_OSCURO: [number, number, number] = [0.1, 0.17, 0.26]
@@ -91,6 +92,9 @@ function clausulaTercera(d: DatosContrato): Bloque[] {
         b(formatearClp(montoMatricula)),
         n(' por concepto de Matrícula Anual y '),
         b(formatearClp(montoArancel)),
+        ...(d.descuentoHermano
+          ? [n(` (valor de lista ${formatearClp(d.descuentoHermano.arancelLista)}, con ${d.descuentoHermano.porcentaje}% de descuento por hermano matriculado)`)]
+          : []),
         n(` por concepto de Arancel Anual 2027, según valores vigentes: ${formatoClp(P.matricula)} matrícula + ${formatoClp(P.arancel)} arancel para ${P.niveles}; ${formatoClp(S.matricula)} matrícula + ${formatoClp(S.arancel)} arancel para ${S.niveles}), ${respaldo}, declarando La Plataforma haber recibido el pago íntegro del año académico 2027, sin existir cuotas ni saldos pendientes posteriores.`),
       ]),
     ]
@@ -121,6 +125,9 @@ function clausulaTercera(d: DatosContrato): Bloque[] {
         b('2. Arancel Anual 2027: '),
         n('Ascendente a la suma única de '),
         b(d.arancelNivel !== null ? formatearClp(d.arancelNivel) : 'el valor vigente para el nivel'),
+        ...(d.descuentoHermano
+          ? [n(` (valor de lista ${formatearClp(d.descuentoHermano.arancelLista)}, con ${d.descuentoHermano.porcentaje}% de descuento por hermano matriculado)`)]
+          : []),
         n(', el cual deberá ser pagado íntegramente entre el 16 y el 31 de enero de 2027 al contado o mediante tarjeta de crédito/débito en la plataforma de pago. Se deja expresa constancia de que La Plataforma no otorga crédito directo ni cobra mensualidades durante el año; cualquier pago en cuotas se gestionará exclusivamente mediante la tarjeta de crédito del Contratante con su entidad bancaria. La falta de pago del arancel anual dentro del plazo indicado facultará a La Plataforma para liberar el cupo sin derecho a restitución de la matrícula.'),
       ],
     },

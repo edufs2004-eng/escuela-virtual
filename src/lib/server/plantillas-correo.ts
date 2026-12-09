@@ -212,6 +212,7 @@ export function correoBienvenida({
   retracto,
   correoContacto,
   urlLogin,
+  descuentoHermanoPorcentaje,
 }: {
   apoderadoNombre: string
   estudianteNombre: string
@@ -222,12 +223,16 @@ export function correoBienvenida({
   retracto: DatosRetractoCorreo | null
   correoContacto: string
   urlLogin: string
+  descuentoHermanoPorcentaje?: number | null
 }) {
   const ap = escaparHtml(apoderadoNombre)
   const est = escaparHtml(estudianteNombre)
   const niv = escaparHtml(nivel)
   const primerCiclo = esPrimerCiclo(nivel)
   const montoArancel = arancel !== null ? formatearClp(arancel) : null
+  const detalleDescuento = descuentoHermanoPorcentaje !== null && descuentoHermanoPorcentaje !== undefined
+    ? ` (con ${descuentoHermanoPorcentaje}% de descuento por hermano)`
+    : ''
 
   const introHtml = primerCiclo
     ? [
@@ -245,13 +250,13 @@ export function correoBienvenida({
     ? [
         '<strong>Inicio de clases y acceso a plataforma (1 de marzo):</strong> Tu cupo y bloque horario (sujeto a quórum mínimo) ya están asegurados. El inicio oficial de clases es el 1 de marzo; en esa fecha se habilitará el acceso a nuestra plataforma 24/7.',
         '<strong>Acompañamiento y nivelación:</strong> Partiremos en marzo con un programa de nivelación. Durante todo el año contarán con grupos reducidos (máx. 15 alumnos), clases de 45 minutos bajo criterios de neuroeducación, hora diaria de consultas, apoyo de psicopedagoga y educadora diferencial, y guía para los Exámenes Libres MINEDUC.',
-        `<strong>Pago de arancel:</strong> Si matriculaste en diciembre, el arancel${montoArancel ? ` de ${montoArancel}` : ''} se gestiona a partir de enero al contado o en cuotas con tarjeta bancaria en nuestra web.`,
+        `<strong>Pago de arancel:</strong> Si matriculaste en diciembre, el arancel${montoArancel ? ` de ${montoArancel}${detalleDescuento}` : ''} se gestiona a partir de enero al contado o en cuotas con tarjeta bancaria en nuestra web.`,
       ]
     : [
         '<strong>Malla y aula virtual:</strong> Horarios asegurados y acceso próximo a la plataforma integrada con ruta de estudio, material interactivo y clases grabadas.',
         '<strong>Formación y talleres:</strong> Asignaturas del currículum MINEDUC, preparación para Exámenes Libres, talleres formativos (tecnología, IA, oratoria, finanzas, filosofía, etc.) y reforzamiento PAES para III y IV Medio.',
         '<strong>Acompañamiento y nivelación:</strong> Clases en vivo de 45 minutos (máx. 15 alumnos), consultas diarias en línea con profesores, informes de avance, apoyo psicopedagógico y nivelación inicial.',
-        `<strong>Arancel:</strong> Si reservaste en diciembre, el arancel${montoArancel ? ` de ${montoArancel}` : ''} se puede pagar desde el 16 de enero al contado o en cuotas con tarjeta en la plataforma.`,
+        `<strong>Arancel:</strong> Si reservaste en diciembre, el arancel${montoArancel ? ` de ${montoArancel}${detalleDescuento}` : ''} se puede pagar desde el 16 de enero al contado o en cuotas con tarjeta en la plataforma.`,
       ]
 
   const filasHorario: Array<[string, string]> = clases.map((clase) => [clase.asignatura, clase.horario ?? 'Por confirmar'])

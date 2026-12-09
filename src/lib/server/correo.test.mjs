@@ -183,6 +183,29 @@ test('welcome email picks the version by level and confirms the refund data', ()
   assert.equal(esPrimerCiclo('1.º Medio'), false)
 })
 
+test('welcome email includes sibling discount in HTML and text only when supplied', () => {
+  const base = {
+    apoderadoNombre: 'Ana',
+    estudianteNombre: 'Tomás',
+    nivel: '2.º Básico',
+    estudianteEmail: 'alumno@example.test',
+    arancel: 600000,
+    clases: [],
+    retracto: null,
+    correoContacto: 'administracion@example.test',
+    urlLogin: 'https://escuela.example/login',
+  }
+
+  const conDescuento = correoBienvenida({ ...base, descuentoHermanoPorcentaje: 20 })
+  assert.match(conDescuento.html, /\(con 20% de descuento por hermano\)/)
+  assert.match(conDescuento.text, /\(con 20% de descuento por hermano\)/)
+
+  const sinDescuento = correoBienvenida(base)
+  assert.match(sinDescuento.text, /el arancel de \$600\.000 se gestiona/)
+  assert.doesNotMatch(sinDescuento.html, /descuento por hermano/)
+  assert.doesNotMatch(sinDescuento.text, /descuento por hermano/)
+})
+
 test('escapes the student name and includes the login details', () => {
   const email = correoContrasenaCreada({
     estudianteNombre: '<em>Estudiante</em>',

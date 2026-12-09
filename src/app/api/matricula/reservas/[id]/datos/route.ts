@@ -106,10 +106,47 @@ export async function POST(request: Request, context: RouteContext) {
         return respuestaJson({ error: 'No se pudo verificar la ficha de matrícula.' }, 502)
       }
 
+      const { data: descuentoData, error: descuentoError } = await supabase.rpc(
+        'descuento_arancel_reserva',
+        { p_reserva_id: id, p_token_acceso: token },
+      )
+      let descuentoArancel: {
+        estado: 'aplicado' | 'previsto' | 'no_aplica'
+        porcentaje: number
+        arancel_lista: number | null
+        descuento_clp: number
+        arancel_final: number | null
+      } | null = null
+
+      if (descuentoError) {
+        console.error('Falló descuento_arancel_reserva:', { code: descuentoError.code })
+      } else {
+        const fila = Array.isArray(descuentoData) ? descuentoData[0] : descuentoData
+        if (typeof fila === 'object' && fila !== null && !Array.isArray(fila)) {
+          const valor = fila as Record<string, unknown>
+          if (
+            (valor.estado === 'aplicado' || valor.estado === 'previsto' || valor.estado === 'no_aplica')
+            && typeof valor.porcentaje === 'number'
+            && typeof valor.descuento_clp === 'number'
+            && (typeof valor.arancel_lista === 'number' || valor.arancel_lista === null)
+            && (typeof valor.arancel_final === 'number' || valor.arancel_final === null)
+          ) {
+            descuentoArancel = {
+              estado: valor.estado,
+              porcentaje: valor.porcentaje,
+              arancel_lista: valor.arancel_lista,
+              descuento_clp: valor.descuento_clp,
+              arancel_final: valor.arancel_final,
+            }
+          }
+        }
+      }
+
       return respuestaJson({
         resumen: {
           ...resumen,
           consentimiento_guardado: Boolean(consentimiento?.consentimiento_at),
+          descuento_arancel: descuentoArancel,
         },
       })
     }

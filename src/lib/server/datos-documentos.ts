@@ -20,6 +20,12 @@ export interface DatosDocumentos {
   }
   matriculaClp: number | null
   arancelClp: number | null
+  descuentoArancel: {
+    porcentaje: number
+    arancelLista: number
+    descuentoClp: number
+    arancelFinal: number
+  } | null
   pago: { monto: number; flowOrder: string | null; pagadoEn: Date | null } | null
   clases: Array<{ asignatura: string; horario: string | null }>
   retracto: {
@@ -116,6 +122,7 @@ export function parsearDatosDocumentos(value: unknown): DatosDocumentos | null {
     },
     matriculaClp: entero(value.matricula_clp),
     arancelClp: entero(value.arancel_clp),
+    descuentoArancel: null,
     pago,
     clases,
     retracto,
@@ -132,7 +139,43 @@ export async function obtenerDatosDocumentos(
     return null
   }
   const datos = parsearDatosDocumentos(data)
-  if (!datos) console.error('datos_documentos_matricula_incompletos', { reservaId })
+  if (!datos) {
+    console.error('datos_documentos_matricula_incompletos', { reservaId })
+    return null
+  }
+
+  const { data: descuentoData, error: descuentoError } = await supabase.rpc(
+    'descuento_arancel_matricula',
+    { p_reserva_id: reservaId },
+  )
+  if (descuentoError) {
+    console.error('descuento_arancel_matricula_fallo', { reservaId, code: descuentoError.code })
+    return null
+  }
+
+  const descuento = Array.isArray(descuentoData) ? descuentoData[0] : descuentoData
+  if (esRegistro(descuento)) {
+    const { porcentaje, arancel_lista, descuento_clp, arancel_final } = descuento
+    if (
+      typeof porcentaje === 'number'
+      && Number.isSafeInteger(porcentaje)
+      && typeof arancel_lista === 'number'
+      && Number.isSafeInteger(arancel_lista)
+      && typeof descuento_clp === 'number'
+      && Number.isSafeInteger(descuento_clp)
+      && typeof arancel_final === 'number'
+      && Number.isSafeInteger(arancel_final)
+    ) {
+      datos.descuentoArancel = {
+        porcentaje,
+        arancelLista: arancel_lista,
+        descuentoClp: descuento_clp,
+        arancelFinal: arancel_final,
+      }
+      datos.arancelClp = datos.descuentoArancel.arancelFinal
+    }
+  }
+
   return datos
 }
 
@@ -159,5 +202,11 @@ export function datosContrato(d: DatosDocumentos): DatosContrato | null {
     montoPagado: d.pago.monto,
     matriculaNivel: d.matriculaClp,
     arancelNivel: d.arancelClp,
+    descuentoHermano: d.descuentoArancel
+      ? {
+          porcentaje: d.descuentoArancel.porcentaje,
+          arancelLista: d.descuentoArancel.arancelLista,
+        }
+      : null,
   }
 }

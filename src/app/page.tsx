@@ -20,6 +20,7 @@ import FormularioContacto from '@/components/inicio/FormularioContacto'
 import BotonesRedes from '@/components/sitio/BotonesRedes'
 import Encabezado from '@/components/sitio/Encabezado'
 import PieDePagina from '@/components/sitio/PieDePagina'
+import { DESCUENTO_HERMANO } from '@/config/legal'
 import {
   FOTO_LILA_CASTRO,
   LILA_CASTRO_ANIOS,
@@ -582,6 +583,10 @@ export default function Home() {
               </div>
             ))}
           </div>
+
+          <p className="mx-auto mt-5 max-w-3xl text-center text-sm leading-relaxed text-[var(--brand-subtext)]">
+            Hermanos: {DESCUENTO_HERMANO.porcentaje}% de descuento en el arancel anual desde el segundo hijo.
+          </p>
 
           <div className="mx-auto mt-10 max-w-3xl space-y-6">
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
